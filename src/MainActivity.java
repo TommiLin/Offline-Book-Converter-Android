@@ -218,7 +218,7 @@ public final class MainActivity extends Activity {
         choose = button("Edit", false);
         change = button("Change", false);
         clearSelection = button("Delete", false);
-        for (Button action : new Button[]{choose, change, clearSelection}) {
+        for (Button action : new Button[]{change, choose, clearSelection}) {
             LinearLayout.LayoutParams spacing = new LinearLayout.LayoutParams(-1, dp(48));
             if (actions.getChildCount() > 0) spacing.topMargin = dp(6);
             actions.addView(action, spacing);
@@ -462,15 +462,10 @@ public final class MainActivity extends Activity {
         bookInfo.setText(summary(draft));
         status.setText(session.message == null ? "" : session.message);
         choose.setEnabled(!session.busy && draft != null);
-        choose.setVisibility(draft == null ? View.GONE : View.VISIBLE);
         change.setText(draft == null ? "Choose book" : "Change");
         styleButton(change, draft == null);
-        LinearLayout.LayoutParams changeSpacing = (LinearLayout.LayoutParams) change.getLayoutParams();
-        changeSpacing.topMargin = draft == null ? 0 : dp(6);
-        change.setLayoutParams(changeSpacing);
         change.setEnabled(!session.busy);
         clearSelection.setEnabled(!session.busy && draft != null);
-        clearSelection.setVisibility(draft == null ? View.GONE : View.VISIBLE);
         add.setEnabled(!session.busy);
         convert.setEnabled(!session.busy && draft != null);
         save.setEnabled(!session.busy && pending != null);
@@ -1238,8 +1233,8 @@ public final class MainActivity extends Activity {
 
     private void styleButton(Button button, boolean primary) {
         android.graphics.drawable.StateListDrawable states = new android.graphics.drawable.StateListDrawable();
-        states.addState(new int[]{-android.R.attr.state_enabled}, shape(0xff303741, 12, 0));
-        states.addState(new int[]{}, shape(primary ? NAVY : 0x00000000, 12, 0));
+        states.addState(new int[]{-android.R.attr.state_enabled}, shape(0xff303741, 12, OUTLINE));
+        states.addState(new int[]{}, shape(primary ? NAVY : 0x00000000, 12, OUTLINE));
         button.setBackground(new android.graphics.drawable.RippleDrawable(
             android.content.res.ColorStateList.valueOf(0x26384660), states, shape(CARD, 12, 0)));
         button.setTextColor(new android.content.res.ColorStateList(
