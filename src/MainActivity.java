@@ -34,6 +34,10 @@ public final class MainActivity extends Activity {
     private static final String[] FORMAT_LABELS = {"EPUB", "MOBI 6 (Kindle 4)", "AZW3", "FB2"};
     private Button choose, convert, save;
     private ImageButton add;
+    private ImageButton information;
+    private boolean updateNoticeShown;
+    private AlertDialog updateDialog;
+    private boolean forceUpdateNotice;
     private TextView bookInfo;
     private File queue;
     private static final class Draft {
@@ -106,6 +110,8 @@ public final class MainActivity extends Activity {
         boolean conversion;
         long started;
         int done, total;
+        long expectedDuration;
+        double fraction, engineBase, engineSpan;
         String resultBanner;
         boolean resultSuccess;
         File result;
@@ -174,7 +180,8 @@ public final class MainActivity extends Activity {
         add.setBackground(new android.graphics.drawable.RippleDrawable(
             android.content.res.ColorStateList.valueOf(0x33263344), circle, null));
         add.setColorFilter(SURFACE);
-        header.addView(iconButton(R.drawable.ic_info, "About and help", this::showAbout), actionSize());
+        information = iconButton(R.drawable.ic_info, "About and help", this::showAbout);
+        header.addView(information, actionSize());
         header.addView(add, actionSize());
         shell.addView(header);
         shell.addView(screenTabs());
@@ -272,11 +279,21 @@ public final class MainActivity extends Activity {
         convert.setOnClickListener(v -> convertBook());
         save.setOnClickListener(v -> pickSaveDestination(pending));
         refresh();
-        android.content.SharedPreferences preferences = getPreferences(MODE_PRIVATE);
-        if (!preferences.getBoolean("first_update_check_started", false)) {
-            preferences.edit().putBoolean("first_update_check_started", true).apply();
-            checkUpdates(false);
+    }
+
+    @Override protected void onStart() {
+        super.onStart();
+        updateNoticeShown = false;
+        updateInformationIcon();
+        checkUpdates(false);
+    }
+
+    @Override protected void onStop() {
+        if (updateDialog != null) {
+            updateDialog.dismiss();
+            updateDialog = null;
         }
+        super.onStop();
     }
 
     @Override protected void onResume() {
@@ -296,7 +313,13 @@ public final class MainActivity extends Activity {
                 + "\n\nUse Wi-Fi sharing to download finished books from another device on the same network.")
             .setNeutralButton("Links", (dialog, button) -> showHelpLinks())
             .setNegativeButton("Close", null)
-            .setPositiveButton("Check for updates", (dialog, button) -> checkUpdates(true))
+            .setPositiveButton(session.updateVersion == null ? "Check for updates" : "Update available", (dialog, button) -> {
+                if (session.updateVersion == null) checkUpdates(true);
+                else {
+                    forceUpdateNotice = true;
+                    showAvailableUpdate();
+                }
+            })
             .show();
     }
 
@@ -356,9 +379,11 @@ public final class MainActivity extends Activity {
             runOnUiThread(() -> {
                 session.checkingUpdate = false;
                 MainActivity current = session.screen;
+                if (reachable) session.updateVersion = update;
                 if (current == null || current.isFinishing()) return;
-                if (update != null) {
-                    session.updateVersion = update;
+                current.updateInformationIcon();
+                if (session.updateVersion != null) {
+                    if (manual) current.forceUpdateNotice = true;
                     current.showAvailableUpdate();
                 } else if (manual && current.hasWindowFocus()) {
                     new AlertDialog.Builder(current).setTitle("Updates")
@@ -370,15 +395,30 @@ public final class MainActivity extends Activity {
         }, "check-updates").start();
     }
 
+    private void updateInformationIcon() {
+        if (information == null) return;
+        boolean available = session.updateVersion != null;
+        information.setColorFilter(available ? 0xff72d6a0 : NAVY);
+        information.setContentDescription(available ? "About: update available" : "About and help");
+    }
+
     private void showAvailableUpdate() {
-        if (session == null || session.updateVersion == null || isFinishing() || !hasWindowFocus()) return;
+        if (session == null || session.updateVersion == null || isFinishing() || !hasWindowFocus()
+                || (updateDialog != null && updateDialog.isShowing())) return;
         String version = session.updateVersion;
-        session.updateVersion = null;
-        new AlertDialog.Builder(this).setTitle("Update available")
+        boolean skipped = version.equals(getPreferences(MODE_PRIVATE).getString("skipped_update_version", ""));
+        if (!forceUpdateNotice && (updateNoticeShown || skipped)) return;
+        forceUpdateNotice = false;
+        updateNoticeShown = true;
+        updateDialog = new AlertDialog.Builder(this).setTitle("Update available")
             .setMessage("Version " + version + " is available on GitHub. Installed: " + installedVersion() + ".")
-            .setNegativeButton("Later", null)
+            .setNegativeButton("Close", null)
+            .setNeutralButton("Skip this version", (dialog, button) ->
+                getPreferences(MODE_PRIVATE).edit().putString("skipped_update_version", version).apply())
             .setPositiveButton("Open GitHub", (dialog, button) -> openLink(AppUpdates.RELEASES + "/tag/v" + version))
-            .show();
+            .create();
+        updateDialog.setOnDismissListener(dialog -> updateDialog = null);
+        updateDialog.show();
     }
 
     @Override public void onWindowFocusChanged(boolean focused) {
@@ -422,9 +462,15 @@ public final class MainActivity extends Activity {
         bookInfo.setText(summary(draft));
         status.setText(session.message == null ? "" : session.message);
         choose.setEnabled(!session.busy && draft != null);
+        choose.setVisibility(draft == null ? View.GONE : View.VISIBLE);
         change.setText(draft == null ? "Choose book" : "Change");
+        styleButton(change, draft == null);
+        LinearLayout.LayoutParams changeSpacing = (LinearLayout.LayoutParams) change.getLayoutParams();
+        changeSpacing.topMargin = draft == null ? 0 : dp(6);
+        change.setLayoutParams(changeSpacing);
         change.setEnabled(!session.busy);
         clearSelection.setEnabled(!session.busy && draft != null);
+        clearSelection.setVisibility(draft == null ? View.GONE : View.VISIBLE);
         add.setEnabled(!session.busy);
         convert.setEnabled(!session.busy && draft != null);
         save.setEnabled(!session.busy && pending != null);
@@ -503,7 +549,7 @@ public final class MainActivity extends Activity {
     }
 
     private void convertDraft(Draft draft) {
-        runConversion(1, () -> exportDraft(draft));
+        runConversion(1, ConversionEstimate.initial(draft.size, extensionOf(draft.name), draft.extension), () -> exportDraft(draft));
     }
 
     private static String extensionOf(String name) {
@@ -518,7 +564,54 @@ public final class MainActivity extends Activity {
         return value;
     }
 
+    private android.util.AtomicFile preparedHistoryBook(File book) {
+        return new android.util.AtomicFile(new File(book.getParentFile(), book.getName() + ".prepared"));
+    }
+
+    private File readPreparedBook(File book) throws IOException {
+        if (!book.getParentFile().equals(library)) return null;
+        android.util.AtomicFile cached = preparedHistoryBook(book);
+        if (!cached.getBaseFile().isFile()) return null;
+        File temporary = File.createTempFile("prepared-history-", ".epub", getCacheDir());
+        try {
+            try (InputStream in = cached.openRead(); OutputStream out = new FileOutputStream(temporary)) {
+                copyBook(in, out);
+            }
+            try (java.util.zip.ZipFile zip = new java.util.zip.ZipFile(temporary)) {
+                if (zip.getEntry("META-INF/container.xml") == null) throw new IOException("Invalid cached book.");
+            }
+            return temporary;
+        } catch (IOException error) {
+            temporary.delete();
+            cached.delete();
+            return null;
+        }
+    }
+
+    private static void copyBook(InputStream in, OutputStream out) throws IOException {
+        byte[] buffer = new byte[8192];
+        int count;
+        while ((count = in.read(buffer)) != -1) out.write(buffer, 0, count);
+    }
+
+    private void cachePreparedBook(File book, File epub) throws IOException {
+        android.util.AtomicFile cached = preparedHistoryBook(book);
+        FileOutputStream out = null;
+        try (InputStream in = new FileInputStream(epub)) {
+            out = cached.startWrite();
+            copyBook(in, out);
+            cached.finishWrite(out);
+        } catch (IOException error) {
+            if (out != null) cached.failWrite(out);
+            throw error;
+        }
+    }
+
     private File normalizeDraft(Draft draft) throws Exception {
+        if (draft.folder == null && draft.uri != null && "file".equals(draft.uri.getScheme())) {
+            File cached = readPreparedBook(new File(draft.uri.getPath()));
+            if (cached != null) return cached;
+        }
         String extension = extensionOf(draft.name);
         if (extension.equals(".epub") || extension.equals(".fb2") || extension.equals(".txt")) return null;
         File input = File.createTempFile("source-", extension, getCacheDir());
@@ -553,6 +646,7 @@ public final class MainActivity extends Activity {
     }
 
     private String exportDraft(Draft draft) throws Exception {
+        enginePhase(0, 0.25);
         String name = draft.name;
         String extension = draft.extension;
         prepareLibrary();
@@ -561,12 +655,14 @@ public final class MainActivity extends Activity {
         File normalized = null;
         try {
             normalized = normalizeDraft(draft);
+            enginePhase(0.25, 0.1);
             int links;
             try (InputStream in = normalized == null ? draft.open(getContentResolver()) : new FileInputStream(normalized);
                  OutputStream out = new FileOutputStream(epub)) {
                 if (in == null) throw new IOException("Could not open the selected book.");
                 links = Books.convert(in, out, normalized == null ? name : "book.epub", draft.dash, draft.detect, draft.repair, fallbackTitle(draft, draft.title), draft.author);
             }
+            enginePhase(0.35, 0.6);
             export = File.createTempFile("converted-", extension, getCacheDir());
             if (".epub".equals(extension)) {
                 try (InputStream in = new FileInputStream(epub);
@@ -578,8 +674,16 @@ public final class MainActivity extends Activity {
             } else {
                 exportBook(epub, export, extension);
             }
+            enginePhase(0.95, 0.05);
             String outputName = fallbackTitle(draft, draft.title);
             session.result = store(export, outputName + "_clean", extension);
+            try {
+                saveConvertedBook(session.result, epub);
+            } catch (Exception failure) {
+                deleteHistoryBook(session.result);
+                session.result = null;
+                throw failure;
+            }
             if (draft.folder != null && removeDraft(draft.folder)
                     && session.draft != null && draft.folder.equals(session.draft.folder)) {
                 session.draft = null;
@@ -800,7 +904,7 @@ public final class MainActivity extends Activity {
             } else {
             row.addView(iconButton(R.drawable.ic_repeat, "Convert saved book", () -> {
                 closeHistory();
-                convertDraft(draft);
+                editDraft(draft);
             }), actionSize());
             row.addView(iconButton(R.drawable.ic_delete, "Delete saved job", () -> {
                 new AlertDialog.Builder(this).setTitle("Delete saved job?")
@@ -1016,11 +1120,24 @@ public final class MainActivity extends Activity {
     }
 
     private void convertBatch(java.util.List<File> books, String output) {
-        runConversion(books.size(), () -> {
+        long forecast = 0;
+        for (File book : books) {
+            if (book.isDirectory()) {
+                try {
+                    Draft draft = Draft.read(book);
+                    forecast += ConversionEstimate.initial(draft.size, extensionOf(draft.name),
+                        output == null ? draft.extension : output);
+                } catch (Exception missing) { forecast += 30000; }
+            } else forecast += ConversionEstimate.initial(book.length(), extensionOf(book.getName()),
+                output == null ? extensionOf(book.getName()) : output);
+        }
+        runConversion(books.size(), forecast, () -> {
             int ok = 0;
             String firstError = "";
             for (int i = 0; i < books.size(); i++) {
                 File book = books.get(i);
+                final int index = i;
+                runOnUiThread(() -> session.done = index);
                 try {
                     if (book.isDirectory()) {
                         Draft draft = Draft.read(book);
@@ -1053,7 +1170,7 @@ public final class MainActivity extends Activity {
             .setPositiveButton("Delete", (dialog, button) -> {
                 int deleted = 0;
                 for (File book : books) {
-                    boolean removed = book.isDirectory() ? removeDraft(book) : !book.exists() || book.delete();
+                    boolean removed = book.isDirectory() ? removeDraft(book) : deleteHistoryBook(book);
                     if (!removed) continue;
                     selected.remove(book);
                     if (book.equals(session.result)) session.result = null;
@@ -1115,6 +1232,11 @@ public final class MainActivity extends Activity {
         button.setMinHeight(dp(48));
         button.setMinimumWidth(0);
         button.setPadding(dp(12), 0, dp(12), 0);
+        styleButton(button, primary);
+        return button;
+    }
+
+    private void styleButton(Button button, boolean primary) {
         android.graphics.drawable.StateListDrawable states = new android.graphics.drawable.StateListDrawable();
         states.addState(new int[]{-android.R.attr.state_enabled}, shape(0xff303741, 12, 0));
         states.addState(new int[]{}, shape(primary ? NAVY : 0x00000000, 12, 0));
@@ -1123,7 +1245,6 @@ public final class MainActivity extends Activity {
         button.setTextColor(new android.content.res.ColorStateList(
             new int[][]{{-android.R.attr.state_enabled}, {}},
             new int[]{SECONDARY, primary ? SURFACE : NAVY}));
-        return button;
     }
 
     private LinearLayout.LayoutParams actionSize() {
@@ -1143,38 +1264,145 @@ public final class MainActivity extends Activity {
         return button;
     }
 
+    private android.util.AtomicFile historyMetadata(File book) {
+        return new android.util.AtomicFile(new File(book.getParentFile(), book.getName() + ".metadata.json"));
+    }
+
+    private final java.util.Map<String, HistoryDetails> historyDetails = new java.util.HashMap<>();
+
+    private boolean loadHistoryMetadata(File book, Draft draft) {
+        HistoryDetails details = historyDetails.get(book.getName());
+        if (details == null || details.size != book.length()) {
+            try (InputStream input = historyMetadata(book).openRead()) {
+                details = HistoryDetails.decode(new String(Books.read(input, 32768),
+                    java.nio.charset.StandardCharsets.UTF_8), book.length());
+            } catch (Exception missing) {
+                return false;
+            }
+        }
+        if (details == null) return false;
+        historyDetails.put(book.getName(), details);
+        Books.Info info = new Books.Info();
+        info.title = details.title;
+        info.author = details.author;
+        info.language = details.language;
+        info.chapters = details.chapters;
+        draft.title = info.title;
+        draft.author = info.author;
+        draft.info = info;
+        return true;
+    }
+
+    private void saveHistoryMetadata(File book, Books.Info info, String title, String author, int chapters) throws IOException {
+        android.util.AtomicFile metadata = historyMetadata(book);
+        FileOutputStream output = null;
+        HistoryDetails details = new HistoryDetails(title == null ? displayTitle(book.getName()) : title,
+            author, info == null ? "" : info.language, chapters, book.length());
+        try {
+            byte[] bytes = Books.utf(details.encode());
+            output = metadata.startWrite();
+            output.write(bytes);
+            metadata.finishWrite(output);
+            output = null;
+            // Verify persistence before reporting conversion as complete.
+            try (InputStream input = metadata.openRead()) {
+                HistoryDetails restored = HistoryDetails.decode(new String(Books.read(input, 32768),
+                    java.nio.charset.StandardCharsets.UTF_8), book.length());
+                if (restored == null || !restored.title.equals(details.title)
+                        || !restored.author.equals(details.author) || restored.chapters != details.chapters)
+                    throw new IOException("Saved book details could not be verified.");
+            }
+            historyDetails.put(book.getName(), details);
+        } catch (Exception failure) {
+            if (output != null) metadata.failWrite(output);
+            throw new IOException("Could not save converted book details.", failure);
+        }
+    }
+
+    private Draft saveConvertedBook(File book, File preparedEpub) throws Exception {
+        Draft details = new Draft();
+        details.uri = Uri.fromFile(book);
+        details.name = book.getName();
+        details.extension = extensionOf(details.name);
+        details.size = book.length();
+        if (details.extension.equals(".epub") || details.extension.equals(".fb2")) {
+            try (InputStream input = new FileInputStream(book)) {
+                details.info = Books.inspect(input, details.name);
+            }
+        } else {
+            try (InputStream input = new FileInputStream(preparedEpub)) {
+                details.info = Books.inspect(input, "book.epub");
+            }
+            // Actual title, author and language come from the output header.
+            // Chapter targets are those used to generate this output.
+            KindleExport.readOutputMetadata(this, book, details.info);
+        }
+        details.title = fallbackTitle(details, details.info.title);
+        details.author = details.info.author;
+        saveHistoryMetadata(book, details.info, details.title, details.author, details.info.chapters);
+        cachePreparedBook(book, preparedEpub);
+        return details;
+    }
+
+    private boolean deleteHistoryBook(File book) {
+        if (book.exists() && !book.delete()) return false;
+        historyMetadata(book).delete();
+        historyDetails.remove(book.getName());
+        preparedHistoryBook(book).delete();
+        return true;
+    }
+
     private void chooseHistoryFormat(File book) {
-        new AlertDialog.Builder(this)
-            .setTitle("Convert again")
-            .setItems(FORMAT_LABELS, (dialog, index) -> {
-                closeHistory();
-                convertFromHistory(book, FORMATS[index]);
-            })
-            .setNegativeButton("Cancel", null)
-            .show();
+        if (session.busy) return;
+        Draft draft = new Draft();
+        draft.uri = Uri.fromFile(book);
+        draft.name = book.getName();
+        draft.size = book.length();
+        draft.extension = extensionOf(book.getName());
+        draft.title = displayTitle(book.getName());
+        closeHistory();
+        // Opening the editor never parses or converts the book.
+        // Legacy files without a record can still be edited by filename.
+        if (!loadHistoryMetadata(book, draft)) {
+            draft.author = "";
+        }
+        editDraft(draft);
     }
 
     private void convertFromHistory(File book, String extension) {
-        runConversion(1, () -> exportHistoryBook(book, extension));
+        runConversion(1, ConversionEstimate.initial(book.length(), extensionOf(book.getName()), extension), () -> exportHistoryBook(book, extension));
     }
 
     private String exportHistoryBook(File book, String extension) throws Exception {
+        enginePhase(0, 0.3);
         String name = book.getName();
         File export = File.createTempFile("reconverted-", extension, getCacheDir());
-        File normalized = null;
+        File normalized = readPreparedBook(book);
         try {
-            if (".epub".equals(extension)) {
-                KindleExport.toEpub(this, book, export);
-            } else {
-                File epub = book;
-                if (!name.endsWith(".epub")) {
+            File epub = normalized;
+            if (epub == null) {
+                if (name.endsWith(".epub")) epub = book;
+                else {
                     normalized = File.createTempFile("reconvert-input-", ".epub", getCacheDir());
                     KindleExport.toEpub(this, book, normalized);
                     epub = normalized;
                 }
-                exportBook(epub, export, extension);
             }
+            enginePhase(0.3, 0.65);
+            if (".epub".equals(extension)) {
+                try (InputStream in = new FileInputStream(epub); OutputStream out = new FileOutputStream(export)) {
+                    copyBook(in, out);
+                }
+            } else exportBook(epub, export, extension);
+            enginePhase(0.95, 0.05);
             session.result = store(export, name.substring(0, name.lastIndexOf('.')), extension);
+            try {
+                saveConvertedBook(session.result, epub);
+            } catch (Exception failure) {
+                deleteHistoryBook(session.result);
+                session.result = null;
+                throw failure;
+            }
             return extension.substring(1).toUpperCase(Locale.ROOT) + " ready. Added to conversion history.";
         } finally {
             export.delete();
@@ -1193,7 +1421,7 @@ public final class MainActivity extends Activity {
             .setMessage(book.getName() + "\n\nThis removes the book from history and Wi-Fi sharing. Copies saved separately are kept.")
             .setNegativeButton("Cancel", null)
             .setPositiveButton("Delete", (dialog, button) -> {
-                if (book.exists() && !book.delete()) {
+                if (!deleteHistoryBook(book)) {
                     session.message = "Could not delete the book. Please try again.";
                 } else {
                     if (book.equals(session.result)) session.result = null;
@@ -1285,23 +1513,42 @@ public final class MainActivity extends Activity {
         return seconds < 60 ? seconds + " s" : String.format(Locale.ROOT, "%d:%02d", seconds / 60, seconds % 60);
     }
 
+    private void enginePhase(double base, double span) {
+        runOnUiThread(() -> {
+            session.engineBase = base;
+            session.engineSpan = span;
+            session.fraction = Math.max(session.fraction, (session.done + base) / Math.max(1, session.total));
+            if (session.screen != null) session.screen.updateProgress();
+        });
+    }
+
+    private void engineProgress(double fraction) {
+        runOnUiThread(() -> {
+            double global = (session.done + session.engineBase + session.engineSpan
+                * Math.max(0, Math.min(1, fraction))) / Math.max(1, session.total);
+            session.fraction = Math.max(session.fraction, global);
+            if (session.screen != null) session.screen.updateProgress();
+        });
+    }
+
     private void updateProgress() {
         progress.setVisibility(session.busy ? View.VISIBLE : View.GONE);
-        boolean batch = session.conversion && session.total > 1;
-        progress.setIndeterminate(!batch);
-        if (batch) {
-            progress.setMax(session.total);
-            progress.setProgress(session.done);
+        progress.setIndeterminate(!session.conversion);
+        if (session.conversion) {
+            progress.setMax(1000);
+            progress.setProgress((int)(1000 * Math.min(0.99, session.fraction)));
         }
         if (session.busy && session.conversion) {
-            String elapsed = duration(session.started);
-            status.setText(batch ? "Converting " + session.done + " / " + session.total + "  ·  " + elapsed
-                : "Converting book…  ·  " + elapsed);
+            long spent = android.os.SystemClock.elapsedRealtime() - session.started;
+            String remaining = ConversionEstimate.remaining(spent, session.expectedDuration, session.fraction);
+            status.setText((session.total > 1 ? "Converting " + session.done + " / " + session.total
+                : "Converting book…") + "  ·  " + duration(session.started) + "\n" + remaining);
         }
     }
 
-    private void runConversion(int total, Task task) {
+    private void runConversion(int total, long forecast, Task task) {
         session.total = total;
+        session.expectedDuration = forecast;
         run("Converting book…", task, true);
     }
 
@@ -1313,6 +1560,9 @@ public final class MainActivity extends Activity {
         session.busy = true;
         session.conversion = conversion;
         session.started = android.os.SystemClock.elapsedRealtime();
+        session.fraction = 0;
+        session.engineBase = 0;
+        session.engineSpan = 1;
         session.done = 0;
         session.resultBanner = null;
         session.message = message;
@@ -1321,6 +1571,7 @@ public final class MainActivity extends Activity {
             String result;
             boolean success;
             try {
+                if (conversion) KindleExport.setProgress(new EngineProgress(this::engineProgress));
                 result = task.execute();
                 success = true;
             } catch (Exception error) {
@@ -1333,6 +1584,7 @@ public final class MainActivity extends Activity {
                 result = "This book is too large for the available memory.";
                 success = false;
             }
+            KindleExport.setProgress(null);
             String finalResult = result;
             boolean completed = success;
             String elapsed = duration(session.started);
@@ -1340,6 +1592,11 @@ public final class MainActivity extends Activity {
                 session.busy = false;
                 session.message = conversion ? null : (completed ? "" : "Could not finish. ") + finalResult;
                 if (conversion) {
+                    if (completed) {
+                        long spent = android.os.SystemClock.elapsedRealtime() - session.started;
+                        getPreferences(MODE_PRIVATE).edit().putLong("last_conversion_per_book_ms",
+                            spent / Math.max(1, session.total)).apply();
+                    }
                     session.resultSuccess = completed;
                     session.resultBanner = (completed ? "Conversion complete" : "Conversion incomplete")
                         + "  ·  " + elapsed + "\n" + finalResult;

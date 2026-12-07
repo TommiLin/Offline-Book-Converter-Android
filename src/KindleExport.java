@@ -7,6 +7,11 @@ import com.chaquo.python.android.AndroidPlatform;
 import java.io.*;
 
 final class KindleExport {
+    private static final ThreadLocal<EngineProgress> progress = new ThreadLocal<>();
+    static void setProgress(EngineProgress reporter) {
+        if (reporter == null) progress.remove();
+        else progress.set(reporter);
+    }
     static void write(Context context, File epub, File output, boolean legacy) throws IOException {
         String[] common = {"--chapter", "/", "--chapter-mark", "none", "--no-chapters-in-toc",
             "--output-profile", "kindle", "--no-inline-toc"};
@@ -39,14 +44,36 @@ final class KindleExport {
         }
     }
 
+    static void readOutputMetadata(Context context, File book, Books.Info info) throws Exception {
+        if (!Python.isStarted()) Python.start(new AndroidPlatform(context.getApplicationContext()));
+        Python python = Python.getInstance();
+        try (PyObject result = python.getModule("output_details").callAttr("output_metadata", book.getAbsolutePath())) {
+            org.json.JSONObject data = new org.json.JSONObject(result.toString());
+            info.title = data.optString("title");
+            info.author = data.optString("author");
+            if (!data.optString("language").isEmpty()) info.language = data.optString("language");
+        }
+    }
+
     private static void convert(Context context, Object[] args) throws IOException {
         if (!Python.isStarted()) Python.start(new AndroidPlatform(context.getApplicationContext()));
         Python python = Python.getInstance();
         python.getModule("tempfile").put("tempdir", context.getCacheDir().getAbsolutePath());
-        PyObject module = python.getModule("ebook_converter_lib");
-        try (PyObject result = module.callAttr("convert", args)) {
-            if (!result.callAttr("__getitem__", "success").toBoolean())
-                throw new IOException(result.callAttr("__getitem__", "message").toString());
+        EngineProgress reporter = progress.get();
+        PyObject result;
+        if (reporter == null) {
+            result = python.getModule("ebook_converter_lib").callAttr("convert", args);
+        } else {
+            Object[] reported = new Object[args.length + 1];
+            reported[0] = args[0];
+            reported[1] = args[1];
+            reported[2] = reporter;
+            System.arraycopy(args, 2, reported, 3, args.length - 2);
+            result = python.getModule("conversion_progress").callAttr("convert_book", reported);
+        }
+        try (PyObject response = result) {
+            if (!response.callAttr("__getitem__", "success").toBoolean())
+                throw new IOException(response.callAttr("__getitem__", "message").toString());
         }
     }
 

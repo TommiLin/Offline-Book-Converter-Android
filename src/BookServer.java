@@ -74,18 +74,7 @@ final class BookServer implements AutoCloseable {
         boolean head = "HEAD".equals(request[0]);
         String target = request[1];
         if (target.equals("/")) {
-            StringBuilder html = new StringBuilder("<h1>Converted books</h1><p>Offline Book Converter</p>");
-            File[] books = books(library);
-            if (books.length == 0) html.append("<p>Convert a book on the phone to add it here.</p>");
-            else {
-                html.append("<p>").append(books.length).append(" books</p><ul>");
-                for (File file : books) {
-                    html.append("<li><a href=\"").append(DOWNLOAD_PATH).append(encode(file.getName())).append("\">")
-                        .append(Books.esc(file.getName())).append("</a></li>");
-                }
-                html.append("</ul><p>Kindle 4 requires a Kindle-compatible book such as MOBI for reading.</p>");
-            }
-            page(output, "200 OK", html.toString(), head);
+            page(output, "200 OK", catalog(), head);
         } else if (target.startsWith(DOWNLOAD_PATH)) {
             String name = target.substring(DOWNLOAD_PATH.length());
             for (File file : books(library)) {
@@ -109,6 +98,37 @@ final class BookServer implements AutoCloseable {
         }
     }
 
+    private String catalog() throws IOException {
+        File[] books = books(library);
+        StringBuilder html = new StringBuilder("<div class=\"header\"><p>Offline Book Converter</p><h1>Book downloads</h1></div>");
+        if (books.length == 0) {
+            html.append("<p class=\"note\">Convert a book on the phone to add it here.</p>");
+        } else {
+            html.append("<p class=\"count\">").append(books.length).append(books.length == 1 ? " book" : " books")
+                .append("</p><p class=\"note\">Select a title to download. For Kindle 4, choose MOBI.</p><ul>");
+            for (File file : books) {
+                String name = file.getName();
+                int dot = name.lastIndexOf('.');
+                String format = name.substring(dot + 1).toUpperCase(Locale.ROOT);
+                html.append("<li><a class=\"book\" href=\"").append(DOWNLOAD_PATH).append(encode(name)).append("\">")
+                    .append("<strong>").append(Books.esc(name.substring(0, dot))).append("</strong>")
+                    .append("<span class=\"meta\">").append(format).append(" &middot; ").append(sizeLabel(file.length()))
+                    .append("</span></a></li>");
+            }
+            html.append("</ul>");
+        }
+        return html.append("<div class=\"footer\"><p>Project links &middot; internet required</p>")
+            .append("<a href=\"").append(AppUpdates.REPO).append("\">GitHub</a> &middot; ")
+            .append("<a href=\"").append(AppUpdates.REPO).append("#readme\">README</a> &middot; ")
+            .append("<a href=\"https://github.com/TommiLin\">Author</a></div>").toString();
+    }
+
+    private static String sizeLabel(long bytes) {
+        if (bytes < 1024) return bytes + " B";
+        if (bytes < 1024 * 1024) return Math.round(bytes / 1024.0) + " KB";
+        return String.format(Locale.ROOT, "%.1f MB", bytes / (1024.0 * 1024));
+    }
+
     static String mime(String name) {
         if (name.endsWith(".mobi")) return "application/x-mobipocket-ebook";
         if (name.endsWith(".azw3")) return "application/vnd.amazon.ebook";
@@ -122,10 +142,16 @@ final class BookServer implements AutoCloseable {
 
     private static void page(OutputStream output, String status, String contents, boolean head) throws IOException {
         byte[] bytes = ("<!DOCTYPE html><html><head><meta charset=\"utf-8\"><title>Converted books</title>"
-            + "<style>body{font:17px Georgia,serif;color:#111;background:#fff;margin:1.2em}"
-            + "h1{font-size:1.5em}ul{list-style:none;padding:0}li{border-top:1px solid #777;padding:.8em 0}"
-            + "a{color:#000;text-decoration:underline;word-wrap:break-word}</style></head><body>"
-            + contents + "</body></html>").getBytes(StandardCharsets.UTF_8);
+            + "<meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">"
+            + "<style>body{font:24px/1.5 Arial,sans-serif;color:#000;background:#fff;margin:0;padding:14px}"
+            + ".wrap{max-width:590px;margin:0 auto}.header{border-bottom:2px solid #263750;padding:0 0 10px}"
+            + ".header p,.footer p{margin:0;color:#394858}.header h1{font-size:32px;margin:0}"
+            + ".count{font-weight:bold;margin:12px 0 2px}.note{margin:4px 0 10px}"
+            + "ul{list-style:none;margin:0;padding:0}li{margin:0 0 14px}"
+            + "a{color:#000;word-wrap:break-word}.book{display:block;font-size:26px;line-height:1.45;padding:16px 12px;background:#fff;"
+            + "border:1px solid #9ca8b4;border-radius:8px}.meta{display:block;font-size:22px;color:#222}"
+            + ".footer{margin:18px 0 0;padding:10px 0 0;border-top:1px solid #9ca8b4}"
+            + "</style></head><body><div class=\"wrap\">" + contents + "</div></body></html>").getBytes(StandardCharsets.UTF_8);
         headers(output, status, "text/html; charset=utf-8", bytes.length, "");
         if (!head) output.write(bytes);
         output.flush();

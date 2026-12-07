@@ -35,7 +35,7 @@ Open the information icon for the version, quick help, the full README,
 author details, and the official Android repository:
 https://github.com/TommiLin/Offline-Book-Converter-Android
 
-The app checks once on first launch and offers a manual check in About.
+The app checks when brought to the foreground and offers a manual check in About. A green information icon indicates an available update. Choose Close, Open GitHub, or Skip this version. Skipping suppresses automatic prompts for that version; the update remains accessible from About.
 Publish a stable GitHub Release with tag vX.Y.Z and attach the matching
 OfflineBookConverter-Android-X.Y.Z.apk. Updates open GitHub in the browser.
 
@@ -55,3 +55,5 @@ GPL-3.0 components from ebook-converter-lib 1.6.1, derived from calibre.
 Source and license: https://github.com/bilec/ebook-converter-lib
 Matching package source: https://pypi.org/project/ebook-converter-lib/1.6.1/#files
 Android Python integration: https://github.com/chaquo/chaquopy
+
+The download catalog shows format and size, with GitHub, README and author links. Reconvert from History opens the book editor before conversion.
