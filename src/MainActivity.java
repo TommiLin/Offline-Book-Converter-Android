@@ -253,7 +253,9 @@ public final class MainActivity extends Activity {
         wifi.addView(wifiLabel, new LinearLayout.LayoutParams(0, -2, 1));
         share = button("Start", false);
         wifi.addView(share);
-        layout.addView(wifi);
+        LinearLayout.LayoutParams wifiSpace = new LinearLayout.LayoutParams(-1, -2);
+        wifiSpace.topMargin = dp(24);
+        layout.addView(wifi, wifiSpace);
         shareStatus = label("", 14, SECONDARY, false);
         shareStatus.setTextIsSelectable(true);
         layout.addView(shareStatus);
