@@ -36,7 +36,9 @@ public final class MainActivity extends Activity {
     private ImageButton add;
     private ImageButton information;
     private boolean updateNoticeShown;
-    private AlertDialog updateDialog;
+    private AlertDialog updateDialog, aboutDialog;
+    private TextView aboutUpdateStatus;
+    private ProgressBar aboutUpdateProgress;
     private boolean forceUpdateNotice;
     private TextView bookInfo;
     private File queue;
@@ -119,7 +121,7 @@ public final class MainActivity extends Activity {
         String message;
         MainActivity screen;
         BookServer server;
-        boolean checkingUpdate;
+        boolean checkingUpdate, updateChecked, updateCheckFailed, manualUpdateCheck;
         String updateVersion;
         void stopSharing() {
             if (server != null) server.close();
@@ -308,21 +310,58 @@ public final class MainActivity extends Activity {
     }
 
     private void showAbout() {
-        new AlertDialog.Builder(this).setTitle("About Book Converter")
-            .setMessage("Version " + installedVersion()
-                + "\nAuthor: TommiLin\n\nConvert books offline, find chapters, and fix contents layout."
-                + "\n\nTap + to choose a book, select a format in Edit, and tap Convert now."
-                + "\n\nUse Wi-Fi sharing to download finished books from another device on the same network.")
+        if (aboutDialog != null && aboutDialog.isShowing()) return;
+        LinearLayout body = new LinearLayout(this);
+        body.setOrientation(LinearLayout.VERTICAL);
+        body.setPadding(dp(24), dp(12), dp(24), dp(12));
+        body.addView(label("Version " + installedVersion()
+            + "\nAuthor: TommiLin\n\nConvert books offline, find chapters, and fix contents layout."
+            + "\n\nTap + to choose a book, select a format in Edit, and tap Convert now."
+            + "\n\nUse Wi-Fi sharing to download finished books from another device on the same network.", 14, INK, false));
+        aboutUpdateProgress = new ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
+        aboutUpdateProgress.setIndeterminate(true);
+        aboutUpdateProgress.setIndeterminateTintList(android.content.res.ColorStateList.valueOf(NAVY));
+        LinearLayout.LayoutParams progressSpace = new LinearLayout.LayoutParams(-1, dp(8));
+        progressSpace.topMargin = dp(16);
+        body.addView(aboutUpdateProgress, progressSpace);
+        aboutUpdateStatus = label("", 14, SECONDARY, false);
+        aboutUpdateStatus.setPadding(0, dp(8), 0, 0);
+        aboutUpdateStatus.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
+        body.addView(aboutUpdateStatus);
+        ScrollView scroll = new ScrollView(this);
+        scroll.addView(body);
+        aboutDialog = new AlertDialog.Builder(this).setTitle("About Book Converter")
+            .setView(scroll)
             .setNeutralButton("Links", (dialog, button) -> showHelpLinks())
             .setNegativeButton("Close", null)
-            .setPositiveButton(session.updateVersion == null ? "Check for updates" : "Update available", (dialog, button) -> {
-                if (session.updateVersion == null) checkUpdates(true);
-                else {
-                    forceUpdateNotice = true;
-                    showAvailableUpdate();
-                }
-            })
-            .show();
+            .setPositiveButton("Check for updates", null).create();
+        aboutDialog.setOnDismissListener(dialog -> {
+            aboutDialog = null;
+            aboutUpdateStatus = null;
+            aboutUpdateProgress = null;
+        });
+        aboutDialog.show();
+        aboutDialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v -> {
+            if (session.updateVersion != null) openLink(AppUpdates.RELEASES + "/tag/v" + session.updateVersion);
+            else checkUpdates(true);
+        });
+        refreshAboutUpdates();
+    }
+
+    private void refreshAboutUpdates() {
+        if (aboutDialog == null || !aboutDialog.isShowing()) return;
+        aboutUpdateProgress.setVisibility(session.checkingUpdate ? View.VISIBLE : View.GONE);
+        String message = session.checkingUpdate ? "Checking for updates…"
+            : session.updateCheckFailed ? "Couldn’t check for updates. Try again."
+            : session.updateVersion != null ? "Version " + session.updateVersion + " is available."
+            : session.updateChecked ? "You’re up to date · Version " + installedVersion() : "";
+        aboutUpdateStatus.setText(message);
+        aboutUpdateStatus.setVisibility(message.isEmpty() ? View.GONE : View.VISIBLE);
+        Button action = aboutDialog.getButton(AlertDialog.BUTTON_POSITIVE);
+        action.setEnabled(!session.checkingUpdate);
+        action.setText(session.checkingUpdate ? "Checking…"
+            : session.updateVersion != null ? "Open GitHub"
+            : session.updateCheckFailed ? "Retry" : "Check for updates");
     }
 
     private void showHelpLinks() {
@@ -361,12 +400,13 @@ public final class MainActivity extends Activity {
     }
 
     private void checkUpdates(boolean manual) {
+        if (manual) session.manualUpdateCheck = true;
         if (session.checkingUpdate) {
-            if (manual) new AlertDialog.Builder(this).setMessage("Checking for updates…")
-                .setPositiveButton("Close", null).show();
+            refreshAboutUpdates();
             return;
         }
         session.checkingUpdate = true;
+        refreshAboutUpdates();
         String installed = installedVersion();
         new Thread(() -> {
             String version = null;
@@ -380,18 +420,19 @@ public final class MainActivity extends Activity {
             boolean reachable = available;
             runOnUiThread(() -> {
                 session.checkingUpdate = false;
+                session.updateChecked = true;
+                session.updateCheckFailed = !reachable;
+                boolean requestedManually = session.manualUpdateCheck;
+                session.manualUpdateCheck = false;
                 MainActivity current = session.screen;
                 if (reachable) session.updateVersion = update;
                 if (current == null || current.isFinishing()) return;
+                if (requestedManually) current.updateNoticeShown = true;
                 current.updateInformationIcon();
-                if (session.updateVersion != null) {
-                    if (manual) current.forceUpdateNotice = true;
+                current.refreshAboutUpdates();
+                if (!requestedManually && session.updateVersion != null
+                    && (current.aboutDialog == null || !current.aboutDialog.isShowing())) {
                     current.showAvailableUpdate();
-                } else if (manual && current.hasWindowFocus()) {
-                    new AlertDialog.Builder(current).setTitle("Updates")
-                        .setMessage(reachable ? "No newer Android release is available."
-                            : "Could not check GitHub. Try again when you are online.")
-                        .setPositiveButton("Close", null).show();
                 }
             });
         }, "check-updates").start();
@@ -406,6 +447,7 @@ public final class MainActivity extends Activity {
 
     private void showAvailableUpdate() {
         if (session == null || session.updateVersion == null || isFinishing() || !hasWindowFocus()
+                || (aboutDialog != null && aboutDialog.isShowing())
                 || (updateDialog != null && updateDialog.isShowing())) return;
         String version = session.updateVersion;
         boolean skipped = version.equals(getPreferences(MODE_PRIVATE).getString("skipped_update_version", ""));
