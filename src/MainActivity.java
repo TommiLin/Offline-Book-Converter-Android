@@ -324,8 +324,10 @@ public final class MainActivity extends Activity {
         LinearLayout.LayoutParams progressSpace = new LinearLayout.LayoutParams(-1, dp(8));
         progressSpace.topMargin = dp(16);
         body.addView(aboutUpdateProgress, progressSpace);
-        aboutUpdateStatus = label("", 14, SECONDARY, false);
-        aboutUpdateStatus.setPadding(0, dp(8), 0, 0);
+        aboutUpdateStatus = label("", 15, SECONDARY, true);
+        aboutUpdateStatus.setPadding(dp(12), dp(10), dp(12), dp(10));
+        aboutUpdateStatus.setLines(2);
+        aboutUpdateStatus.setGravity(android.view.Gravity.CENTER_VERTICAL);
         aboutUpdateStatus.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
         body.addView(aboutUpdateStatus);
         ScrollView scroll = new ScrollView(this);
@@ -350,16 +352,21 @@ public final class MainActivity extends Activity {
 
     private void refreshAboutUpdates() {
         if (aboutDialog == null || !aboutDialog.isShowing()) return;
-        aboutUpdateProgress.setVisibility(session.checkingUpdate ? View.VISIBLE : View.GONE);
+        aboutUpdateProgress.setVisibility(session.checkingUpdate ? View.VISIBLE : View.INVISIBLE);
         String message = session.checkingUpdate ? "Checking for updates…"
             : session.updateCheckFailed ? "Couldn’t check for updates. Try again."
             : session.updateVersion != null ? "Version " + session.updateVersion + " is available."
             : session.updateChecked ? "You’re up to date · Version " + installedVersion() : "";
         aboutUpdateStatus.setText(message);
-        aboutUpdateStatus.setVisibility(message.isEmpty() ? View.GONE : View.VISIBLE);
+        boolean success = !session.checkingUpdate && !session.updateCheckFailed
+            && (session.updateChecked || session.updateVersion != null);
+        boolean newer = success && session.updateVersion != null;
+        aboutUpdateStatus.setTextColor(newer ? 0xffffd76a : success ? 0xff72d6a0
+            : session.updateCheckFailed ? 0xffffc18a : SECONDARY);
+        aboutUpdateStatus.setBackground(shape(newer ? 0xff443b22 : success ? 0xff214036 : CARD, 12, OUTLINE));
         Button action = aboutDialog.getButton(AlertDialog.BUTTON_POSITIVE);
         action.setEnabled(!session.checkingUpdate);
-        action.setText(session.checkingUpdate ? "Checking…"
+        action.setText(session.checkingUpdate ? "Check for updates"
             : session.updateVersion != null ? "Open GitHub"
             : session.updateCheckFailed ? "Retry" : "Check for updates");
     }
@@ -1657,3 +1664,4 @@ public final class MainActivity extends Activity {
         }, "book-converter").start();
     }
 }
+
