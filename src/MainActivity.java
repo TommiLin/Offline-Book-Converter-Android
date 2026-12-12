@@ -35,6 +35,10 @@ public final class MainActivity extends Activity {
     private Button choose, convert, save;
     private ImageButton add;
     private ImageButton information;
+    private android.animation.ValueAnimator informationPulse;
+    private android.graphics.drawable.GradientDrawable informationHalo;
+    private android.graphics.drawable.Drawable informationBackground;
+    private boolean informationActive;
     private boolean updateNoticeShown;
     private AlertDialog updateDialog, aboutDialog;
     private TextView aboutUpdateStatus;
@@ -183,6 +187,7 @@ public final class MainActivity extends Activity {
             android.content.res.ColorStateList.valueOf(0x33263344), circle, null));
         add.setColorFilter(SURFACE);
         information = iconButton(R.drawable.ic_info, "About and help", this::showAbout);
+        informationBackground = information.getBackground();
         header.addView(information, actionSize());
         header.addView(add, actionSize());
         shell.addView(header);
@@ -288,11 +293,14 @@ public final class MainActivity extends Activity {
     @Override protected void onStart() {
         super.onStart();
         updateNoticeShown = false;
+        informationActive = true;
         updateInformationIcon();
         checkUpdates(false);
     }
 
     @Override protected void onStop() {
+        informationActive = false;
+        stopInformationPulse();
         if (updateDialog != null) {
             updateDialog.dismiss();
             updateDialog = null;
@@ -348,6 +356,7 @@ public final class MainActivity extends Activity {
             else checkUpdates(true);
         });
         refreshAboutUpdates();
+        updateInformationIcon();
     }
 
     private void refreshAboutUpdates() {
@@ -445,11 +454,53 @@ public final class MainActivity extends Activity {
         }, "check-updates").start();
     }
 
+    private void stopInformationPulse() {
+        if (informationPulse != null) {
+            informationPulse.cancel();
+            informationPulse = null;
+        }
+        if (informationHalo != null) informationHalo.setAlpha(0);
+    }
+
     private void updateInformationIcon() {
         if (information == null) return;
-        boolean available = session.updateVersion != null;
-        information.setColorFilter(available ? 0xff72d6a0 : NAVY);
+        String version = session.updateVersion;
+        android.content.SharedPreferences preferences = getPreferences(MODE_PRIVATE);
+        if (version != null && aboutDialog != null && aboutDialog.isShowing()) {
+            preferences.edit().putString("viewed_update_version", version).apply();
+        }
+        boolean available = version != null
+            && !version.equals(preferences.getString("skipped_update_version", ""));
+        information.setColorFilter(available ? 0xffffd76a : NAVY);
         information.setContentDescription(available ? "About: update available" : "About and help");
+        boolean animationsEnabled = android.os.Build.VERSION.SDK_INT >= 26
+            ? android.animation.ValueAnimator.areAnimatorsEnabled()
+            : android.provider.Settings.Global.getFloat(getContentResolver(),
+                android.provider.Settings.Global.ANIMATOR_DURATION_SCALE, 1f) > 0f;
+        boolean pulse = available && informationActive && animationsEnabled
+            && !version.equals(preferences.getString("viewed_update_version", ""));
+        if (!pulse) {
+            stopInformationPulse();
+            return;
+        }
+        if (informationPulse != null) return;
+        if (informationHalo == null) {
+            informationHalo = new android.graphics.drawable.GradientDrawable(
+                android.graphics.drawable.GradientDrawable.Orientation.TOP_BOTTOM,
+                new int[]{0x66ffd76a, 0x00ffd76a});
+            informationHalo.setShape(android.graphics.drawable.GradientDrawable.OVAL);
+            informationHalo.setGradientType(android.graphics.drawable.GradientDrawable.RADIAL_GRADIENT);
+            informationHalo.setGradientRadius(dp(24));
+            information.setBackground(new android.graphics.drawable.LayerDrawable(
+                new android.graphics.drawable.Drawable[]{informationHalo, informationBackground}));
+        }
+        informationPulse = android.animation.ValueAnimator.ofInt(25, 210);
+        informationPulse.setDuration(1800);
+        informationPulse.setRepeatMode(android.animation.ValueAnimator.REVERSE);
+        informationPulse.setRepeatCount(android.animation.ValueAnimator.INFINITE);
+        informationPulse.setInterpolator(new android.view.animation.AccelerateDecelerateInterpolator());
+        informationPulse.addUpdateListener(animation -> informationHalo.setAlpha((Integer) animation.getAnimatedValue()));
+        informationPulse.start();
     }
 
     private void showAvailableUpdate() {
@@ -464,8 +515,10 @@ public final class MainActivity extends Activity {
         updateDialog = new AlertDialog.Builder(this).setTitle("Update available")
             .setMessage("Version " + version + " is available on GitHub. Installed: " + installedVersion() + ".")
             .setNegativeButton("Close", null)
-            .setNeutralButton("Skip this version", (dialog, button) ->
-                getPreferences(MODE_PRIVATE).edit().putString("skipped_update_version", version).apply())
+            .setNeutralButton("Skip this version", (dialog, button) -> {
+                getPreferences(MODE_PRIVATE).edit().putString("skipped_update_version", version).apply();
+                updateInformationIcon();
+            })
             .setPositiveButton("Open GitHub", (dialog, button) -> openLink(AppUpdates.RELEASES + "/tag/v" + version))
             .create();
         updateDialog.setOnDismissListener(dialog -> updateDialog = null);

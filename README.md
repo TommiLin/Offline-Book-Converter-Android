@@ -35,7 +35,7 @@ Open the information icon for the version, quick help, the full README,
 author details, and the official Android repository:
 https://github.com/TommiLin/Offline-Book-Converter-Android
 
-The app checks when brought to the foreground and offers a manual check in About. A green information icon indicates an available update. Choose Close, Open GitHub, or Skip this version. Skipping suppresses automatic prompts for that version; the update remains accessible from About.
+The app checks when brought to the foreground and offers a manual check in About. A yellow information icon with a soft pulsing halo indicates an available update. Opening About stops the pulse; skipping that version restores the normal icon color. System animation preferences are respected. Choose Close, Open GitHub, or Skip this version. Skipping suppresses automatic prompts for that version; the update remains accessible from About.
 Publish a stable GitHub Release with tag vX.Y.Z and attach the matching
 OfflineBookConverter-Android-X.Y.Z.apk. Updates open GitHub in the browser.
 
