@@ -1057,8 +1057,12 @@ public final class MainActivity extends Activity {
                 selected.addAll(available);
                 showHistory();
             });
-            row.addView(selectAll);
-            list.addView(row);
+            LinearLayout.LayoutParams selectAllSpace = new LinearLayout.LayoutParams(-2, dp(48));
+            selectAllSpace.leftMargin = dp(8);
+            row.addView(selectAll, selectAllSpace);
+            LinearLayout.LayoutParams controlsSpace = new LinearLayout.LayoutParams(-1, -2);
+            controlsSpace.bottomMargin = dp(12);
+            list.addView(row, controlsSpace);
             return;
         }
         boolean all = selected.size() == available.size();
@@ -1070,7 +1074,10 @@ public final class MainActivity extends Activity {
         });
         row.addView(selectAll);
         TextView count = label(selected.size() + " selected", 14, SECONDARY, false);
-        row.addView(count, new LinearLayout.LayoutParams(0, -2, 1));
+        LinearLayout.LayoutParams countSpace = new LinearLayout.LayoutParams(0, -2, 1);
+        countSpace.leftMargin = dp(8);
+        countSpace.rightMargin = dp(8);
+        row.addView(count, countSpace);
         Button done = button("Done", false);
         done.setOnClickListener(v -> { selecting = false; selected.clear(); showHistory(); });
         row.addView(done);
@@ -1083,8 +1090,13 @@ public final class MainActivity extends Activity {
         convert.setOnClickListener(v -> chooseBatchFormat(new java.util.ArrayList<>(selected)));
         delete.setOnClickListener(v -> confirmBatchDelete(new java.util.ArrayList<>(selected)));
         actions.addView(convert, new LinearLayout.LayoutParams(0, dp(48), 1));
-        actions.addView(delete, new LinearLayout.LayoutParams(0, dp(48), 1));
-        list.addView(actions);
+        LinearLayout.LayoutParams deleteSpace = new LinearLayout.LayoutParams(0, dp(48), 1);
+        deleteSpace.leftMargin = dp(8);
+        actions.addView(delete, deleteSpace);
+        LinearLayout.LayoutParams actionsSpace = new LinearLayout.LayoutParams(-1, -2);
+        actionsSpace.topMargin = dp(12);
+        actionsSpace.bottomMargin = dp(12);
+        list.addView(actions, actionsSpace);
     }
 
     private CheckBox selectionBox(File book) {
