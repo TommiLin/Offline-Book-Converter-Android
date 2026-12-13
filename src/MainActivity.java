@@ -337,22 +337,27 @@ public final class MainActivity extends Activity {
         LinearLayout body = new LinearLayout(this);
         body.setOrientation(LinearLayout.VERTICAL);
         body.setPadding(dp(24), dp(12), dp(24), dp(12));
-        body.addView(label("Version " + installedVersion()
-            + "\nAuthor: TommiLin\n\nConvert books offline, find chapters, and fix contents layout."
+        LinearLayout versionRow = new LinearLayout(this);
+        versionRow.setOrientation(LinearLayout.HORIZONTAL);
+        versionRow.setGravity(android.view.Gravity.CENTER_VERTICAL);
+        TextView currentVersion = label("Version " + installedVersion(), 14, INK, true);
+        versionRow.addView(currentVersion, new LinearLayout.LayoutParams(-2, -2));
+        aboutUpdateStatus = label("", 14, 0xffffd76a, true);
+        aboutUpdateStatus.setPadding(dp(8), 0, 0, 0);
+        aboutUpdateStatus.setSingleLine(true);
+        aboutUpdateStatus.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        aboutUpdateStatus.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
+        versionRow.addView(aboutUpdateStatus, new LinearLayout.LayoutParams(0, -2, 1));
+        body.addView(versionRow);
+        body.addView(label("Author: TommiLin\n\nConvert books offline, find chapters, and fix contents layout."
             + "\n\nTap + to choose a book, select a format in Edit, and tap Convert now."
             + "\n\nUse Wi-Fi sharing to download finished books from another device on the same network.", 14, INK, false));
         aboutUpdateProgress = new ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
         aboutUpdateProgress.setIndeterminate(true);
         aboutUpdateProgress.setIndeterminateTintList(android.content.res.ColorStateList.valueOf(NAVY));
         LinearLayout.LayoutParams progressSpace = new LinearLayout.LayoutParams(-1, dp(8));
-        progressSpace.topMargin = dp(16);
+        progressSpace.topMargin = dp(10);
         body.addView(aboutUpdateProgress, progressSpace);
-        aboutUpdateStatus = label("", 15, SECONDARY, true);
-        aboutUpdateStatus.setPadding(dp(12), dp(10), dp(12), dp(10));
-        aboutUpdateStatus.setLines(2);
-        aboutUpdateStatus.setGravity(android.view.Gravity.CENTER_VERTICAL);
-        aboutUpdateStatus.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
-        body.addView(aboutUpdateStatus);
         ScrollView scroll = new ScrollView(this);
         scroll.addView(body);
         aboutDialog = new AlertDialog.Builder(this).setTitle("About Book Converter")
@@ -381,13 +386,14 @@ public final class MainActivity extends Activity {
             : session.updateCheckFailed ? "Couldn’t check for updates. Try again."
             : session.updateVersion != null ? "Version " + session.updateVersion + " is available."
             : session.updateChecked ? "You’re up to date · Version " + installedVersion() : "";
-        aboutUpdateStatus.setText(message);
-        boolean success = !session.checkingUpdate && !session.updateCheckFailed
-            && (session.updateChecked || session.updateVersion != null);
-        boolean newer = success && session.updateVersion != null;
-        aboutUpdateStatus.setTextColor(newer ? 0xffffd76a : success ? 0xff72d6a0
-            : session.updateCheckFailed ? 0xffffc18a : SECONDARY);
-        aboutUpdateStatus.setBackground(shape(newer ? 0xff443b22 : success ? 0xff214036 : CARD, 12, OUTLINE));
+        String rowMessage = session.updateVersion != null ? "Available: " + session.updateVersion
+            : session.updateCheckFailed ? "Update check failed"
+            : session.checkingUpdate ? "Checking…"
+            : session.updateChecked ? "Up to date" : "";
+        aboutUpdateStatus.setText(rowMessage);
+        aboutUpdateStatus.setTextColor(session.updateVersion != null ? 0xffffd76a
+            : session.updateCheckFailed ? 0xffffc18a : session.updateChecked ? 0xff72d6a0 : SECONDARY);
+        aboutUpdateStatus.setBackgroundColor(android.graphics.Color.TRANSPARENT);
         Button action = aboutDialog.getButton(AlertDialog.BUTTON_POSITIVE);
         action.setEnabled(!session.checkingUpdate);
         action.setText(session.checkingUpdate ? "Check for updates"
@@ -552,6 +558,9 @@ public final class MainActivity extends Activity {
         }
         if (aboutDialog != null) aboutDialog.dismiss();
         session.updateFlowVisible = true;
+        if (session.updateRelease == null || session.updateRelease.version.equals(session.updateVersion)) {
+            session.updateRelease = null;
+        }
         if (session.downloadingUpdate || session.verifyingUpdate || session.downloadedApk != null) {
             showUpdateDownload();
             return;
@@ -572,6 +581,8 @@ public final class MainActivity extends Activity {
             try {
                 release = cached == null ? AppUpdates.latestRelease(installedVersion()) : cached;
                 if (release == null) throw new IOException("No newer update is available. Check for updates again.");
+                if (release.version.equals(installedVersion()))
+                    throw new IOException("No newer update is available. Check for updates again.");
                 final long[] lastProgress = {0};
                 apk = task.download(release, folder, (bytes, total) -> {
                     long now = android.os.SystemClock.elapsedRealtime();
