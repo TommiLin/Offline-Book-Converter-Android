@@ -22,7 +22,7 @@ import android.net.LinkAddress;
 import android.view.WindowManager;
 
 public final class MainActivity extends Activity {
-    private static final int PICK = 1, SAVE = 2, IMPORT_MOBI = 3;
+    private static final int PICK = 1, SAVE = 2, IMPORT_MOBI = 3, UPDATE_PERMISSION = 4, UPDATE_INSTALL = 5;
     private Uri source;
     private String filename;
     private File pending;
@@ -44,6 +44,9 @@ public final class MainActivity extends Activity {
     private TextView aboutUpdateStatus;
     private ProgressBar aboutUpdateProgress;
     private boolean forceUpdateNotice;
+    private AlertDialog downloadDialog;
+    private TextView downloadStatus;
+    private ProgressBar downloadProgress;
     private TextView bookInfo;
     private File queue;
     private static final class Draft {
@@ -127,6 +130,12 @@ public final class MainActivity extends Activity {
         BookServer server;
         boolean checkingUpdate, updateChecked, updateCheckFailed, manualUpdateCheck;
         String updateVersion;
+        AppUpdates.Release updateRelease, downloadedRelease;
+        UpdateDownload updateDownload;
+        boolean downloadingUpdate, verifyingUpdate, installingUpdate, updateFlowVisible;
+        long updateBytes, updateTotal;
+        File downloadedApk;
+        String downloadMessage;
         void stopSharing() {
             if (server != null) server.close();
             server = null;
@@ -141,6 +150,10 @@ public final class MainActivity extends Activity {
         Object previous = getLastNonConfigurationInstance();
         session = previous instanceof Session ? (Session)previous : new Session();
         session.screen = this;
+        if (!(previous instanceof Session)) {
+            new File(getCacheDir(), "app-updates/update.apk").delete();
+            new File(getCacheDir(), "app-updates/update.part").delete();
+        }
         library = new File(getFilesDir(), "converted-books");
         queue = new File(getFilesDir(), "queued-books");
         if (state != null) {
@@ -305,12 +318,14 @@ public final class MainActivity extends Activity {
             updateDialog.dismiss();
             updateDialog = null;
         }
+        if (downloadDialog != null) downloadDialog.dismiss();
         super.onStop();
     }
 
     @Override protected void onResume() {
         super.onResume();
-        showAvailableUpdate();
+        if (session.updateFlowVisible && !session.installingUpdate) showUpdateDownload();
+        else showAvailableUpdate();
     }
 
     private String installedVersion() {
@@ -352,7 +367,7 @@ public final class MainActivity extends Activity {
         });
         aboutDialog.show();
         aboutDialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v -> {
-            if (session.updateVersion != null) openLink(AppUpdates.RELEASES + "/tag/v" + session.updateVersion);
+            if (session.updateVersion != null) startUpdateDownload();
             else checkUpdates(true);
         });
         refreshAboutUpdates();
@@ -376,7 +391,7 @@ public final class MainActivity extends Activity {
         Button action = aboutDialog.getButton(AlertDialog.BUTTON_POSITIVE);
         action.setEnabled(!session.checkingUpdate);
         action.setText(session.checkingUpdate ? "Check for updates"
-            : session.updateVersion != null ? "Open GitHub"
+            : session.updateVersion != null ? "Download & install"
             : session.updateCheckFailed ? "Retry" : "Check for updates");
     }
 
@@ -425,14 +440,15 @@ public final class MainActivity extends Activity {
         refreshAboutUpdates();
         String installed = installedVersion();
         new Thread(() -> {
-            String version = null;
+            AppUpdates.Release release = null;
             boolean available = true;
             try {
-                version = AppUpdates.latest(installed);
+                release = AppUpdates.latestRelease(installed);
             } catch (Exception error) {
                 available = false;
             }
-            String update = version;
+            AppUpdates.Release found = release;
+            String update = found == null ? null : found.version;
             boolean reachable = available;
             runOnUiThread(() -> {
                 session.checkingUpdate = false;
@@ -441,7 +457,10 @@ public final class MainActivity extends Activity {
                 boolean requestedManually = session.manualUpdateCheck;
                 session.manualUpdateCheck = false;
                 MainActivity current = session.screen;
-                if (reachable) session.updateVersion = update;
+                if (reachable) {
+                    session.updateVersion = update;
+                    session.updateRelease = found;
+                }
                 if (current == null || current.isFinishing()) return;
                 if (requestedManually) current.updateNoticeShown = true;
                 current.updateInformationIcon();
@@ -505,6 +524,7 @@ public final class MainActivity extends Activity {
 
     private void showAvailableUpdate() {
         if (session == null || session.updateVersion == null || isFinishing() || !hasWindowFocus()
+                || session.updateFlowVisible || session.downloadingUpdate || session.installingUpdate
                 || (aboutDialog != null && aboutDialog.isShowing())
                 || (updateDialog != null && updateDialog.isShowing())) return;
         String version = session.updateVersion;
@@ -519,10 +539,193 @@ public final class MainActivity extends Activity {
                 getPreferences(MODE_PRIVATE).edit().putString("skipped_update_version", version).apply();
                 updateInformationIcon();
             })
-            .setPositiveButton("Open GitHub", (dialog, button) -> openLink(AppUpdates.RELEASES + "/tag/v" + version))
+            .setPositiveButton("Download & install", (dialog, button) -> startUpdateDownload())
             .create();
         updateDialog.setOnDismissListener(dialog -> updateDialog = null);
         updateDialog.show();
+    }
+
+    private void startUpdateDownload() {
+        if (session.busy) {
+            Toast.makeText(this, "Finish the current book operation before updating.", Toast.LENGTH_LONG).show();
+            return;
+        }
+        if (aboutDialog != null) aboutDialog.dismiss();
+        session.updateFlowVisible = true;
+        if (session.downloadingUpdate || session.verifyingUpdate || session.downloadedApk != null) {
+            showUpdateDownload();
+            return;
+        }
+        session.downloadingUpdate = true;
+        session.updateBytes = 0;
+        session.updateTotal = 0;
+        session.downloadMessage = "Preparing download…";
+        UpdateDownload task = new UpdateDownload();
+        session.updateDownload = task;
+        AppUpdates.Release cached = session.updateRelease;
+        File folder = new File(getCacheDir(), "app-updates");
+        showUpdateDownload();
+        new Thread(() -> {
+            File apk = null;
+            AppUpdates.Release release = null;
+            String error = null;
+            try {
+                release = cached == null ? AppUpdates.latestRelease(installedVersion()) : cached;
+                if (release == null) throw new IOException("No newer update is available. Check for updates again.");
+                final long[] lastProgress = {0};
+                apk = task.download(release, folder, (bytes, total) -> {
+                    long now = android.os.SystemClock.elapsedRealtime();
+                    if (bytes != total && now - lastProgress[0] < 200) return;
+                    lastProgress[0] = now;
+                    runOnUiThread(() -> {
+                        if (task.cancelled.get()) return;
+                        session.updateBytes = bytes;
+                        session.updateTotal = total;
+                        session.downloadMessage = bytes == total ? "Verifying update…" : "Downloading update…";
+                        if (session.screen != null) session.screen.refreshUpdateDownload();
+                    });
+                });
+                UpdateApk.verify(getApplicationContext(), apk, release.version);
+            } catch (Exception failure) {
+                error = failure.getMessage() == null ? "Could not download the update. Try again." : failure.getMessage();
+            }
+            File downloaded = apk;
+            AppUpdates.Release downloadedRelease = release;
+            String failure = error;
+            runOnUiThread(() -> {
+                session.downloadingUpdate = false;
+                session.updateDownload = null;
+                if (task.cancelled.get() || failure != null) {
+                    if (downloaded != null) downloaded.delete();
+                    session.downloadMessage = task.cancelled.get() ? "Download cancelled." : failure;
+                } else {
+                    session.downloadedApk = downloaded;
+                    session.downloadedRelease = downloadedRelease;
+                    session.downloadMessage = "Update verified and ready to install.";
+                }
+                MainActivity current = session.screen;
+                if (current == null || current.isFinishing()) return;
+                current.refreshUpdateDownload();
+                if (!task.cancelled.get() && failure == null && current.informationActive)
+                    current.installDownloadedUpdate();
+            });
+        }, "download-app-update").start();
+    }
+
+    private void showUpdateDownload() {
+        if (isFinishing() || !session.updateFlowVisible) return;
+        if (downloadDialog != null && downloadDialog.isShowing()) {
+            refreshUpdateDownload();
+            return;
+        }
+        LinearLayout body = new LinearLayout(this);
+        body.setOrientation(LinearLayout.VERTICAL);
+        body.setPadding(dp(24), dp(16), dp(24), dp(16));
+        downloadStatus = label("", 15, INK, false);
+        downloadStatus.setMinLines(3);
+        body.addView(downloadStatus);
+        downloadProgress = new ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
+        downloadProgress.setMax(1000);
+        downloadProgress.setProgressTintList(android.content.res.ColorStateList.valueOf(NAVY));
+        downloadProgress.setIndeterminateTintList(android.content.res.ColorStateList.valueOf(NAVY));
+        body.addView(downloadProgress, new LinearLayout.LayoutParams(-1, dp(12)));
+        downloadDialog = new AlertDialog.Builder(this).setTitle("Application update").setView(body)
+            .setPositiveButton("Install update", null).setNegativeButton("Close", null)
+            .setNeutralButton("GitHub", (dialog, button) -> {
+                session.updateFlowVisible = false;
+                openLink(AppUpdates.RELEASES);
+            }).create();
+        downloadDialog.setCancelable(false);
+        downloadDialog.setOnDismissListener(dialog -> {
+            downloadDialog = null;
+            downloadStatus = null;
+            downloadProgress = null;
+        });
+        downloadDialog.show();
+        downloadDialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v -> {
+            if (session.downloadedApk != null) installDownloadedUpdate();
+            else startUpdateDownload();
+        });
+        downloadDialog.getButton(AlertDialog.BUTTON_NEGATIVE).setOnClickListener(v -> {
+            if (session.updateDownload != null) session.updateDownload.cancel();
+            session.updateFlowVisible = false;
+            downloadDialog.dismiss();
+        });
+        refreshUpdateDownload();
+    }
+
+    private void refreshUpdateDownload() {
+        if (downloadDialog == null || !downloadDialog.isShowing()) return;
+        boolean working = session.downloadingUpdate || session.verifyingUpdate;
+        String message = session.downloadMessage == null ? "Update is ready to download." : session.downloadMessage;
+        if (session.updateTotal > 0) message += String.format(Locale.ROOT,
+            "\n%.1f / %.1f MB · %d%%", session.updateBytes / 1048576.0,
+            session.updateTotal / 1048576.0, session.updateBytes * 100 / session.updateTotal);
+        downloadStatus.setText(message);
+        downloadProgress.setVisibility(working ? View.VISIBLE : View.INVISIBLE);
+        downloadProgress.setIndeterminate(session.verifyingUpdate || session.updateTotal <= 0
+            || session.updateBytes == session.updateTotal);
+        if (session.updateTotal > 0) downloadProgress.setProgress((int)(session.updateBytes * 1000 / session.updateTotal));
+        downloadDialog.getButton(AlertDialog.BUTTON_POSITIVE).setEnabled(!working && !session.installingUpdate);
+        downloadDialog.getButton(AlertDialog.BUTTON_POSITIVE).setText(session.downloadedApk == null ? "Retry" : "Install update");
+        downloadDialog.getButton(AlertDialog.BUTTON_NEGATIVE).setEnabled(!session.verifyingUpdate);
+        downloadDialog.getButton(AlertDialog.BUTTON_NEGATIVE).setText(session.downloadingUpdate ? "Cancel" : "Close");
+        downloadDialog.getButton(AlertDialog.BUTTON_NEUTRAL).setEnabled(!working);
+    }
+
+    private void installDownloadedUpdate() {
+        if (session.downloadedApk == null || session.downloadedRelease == null || session.verifyingUpdate) return;
+        if (session.busy) {
+            session.downloadMessage = "Finish the current book operation, then tap Install update.";
+            showUpdateDownload();
+            return;
+        }
+        session.updateFlowVisible = true;
+        session.verifyingUpdate = true;
+        session.downloadMessage = "Checking update before installation…";
+        showUpdateDownload();
+        File apk = session.downloadedApk;
+        String version = session.downloadedRelease.version;
+        new Thread(() -> {
+            String error = null;
+            try { UpdateApk.verify(getApplicationContext(), apk, version); }
+            catch (Exception failure) { error = failure.getMessage(); }
+            String failure = error;
+            runOnUiThread(() -> {
+                session.verifyingUpdate = false;
+                MainActivity current = session.screen;
+                if (failure != null) {
+                    apk.delete();
+                    session.downloadedApk = null;
+                    session.downloadMessage = failure;
+                } else session.downloadMessage = "Update verified and ready to install.";
+                if (current == null || current.isFinishing()) return;
+                if (failure != null || !current.informationActive) current.refreshUpdateDownload();
+                else current.launchUpdateInstaller();
+            });
+        }, "verify-app-update").start();
+    }
+
+    private void launchUpdateInstaller() {
+        try {
+            if (android.os.Build.VERSION.SDK_INT >= 26 && !getPackageManager().canRequestPackageInstalls()) {
+                session.installingUpdate = true;
+                startActivityForResult(new Intent(android.provider.Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                    Uri.parse("package:" + getPackageName())), UPDATE_PERMISSION);
+            } else {
+                Uri uri = Uri.parse("content://" + getPackageName() + ".updates/update.apk");
+                Intent install = new Intent(Intent.ACTION_VIEW).setDataAndType(uri, "application/vnd.android.package-archive");
+                install.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                install.setClipData(android.content.ClipData.newRawUri("Application update", uri));
+                session.installingUpdate = true;
+                startActivityForResult(install, UPDATE_INSTALL);
+            }
+            if (downloadDialog != null) downloadDialog.dismiss();
+        } catch (Exception error) {
+            session.installingUpdate = false;
+            session.downloadMessage = "Could not open the Android installer. You can download the update from GitHub.";
+            showUpdateDownload();
+        }
     }
 
     @Override public void onWindowFocusChanged(boolean focused) {
@@ -553,7 +756,10 @@ public final class MainActivity extends Activity {
         clock.removeCallbacks(tick);
         closeHistory();
         if (session.screen == this) session.screen = null;
-        if (isFinishing()) session.stopSharing();
+        if (isFinishing()) {
+            session.stopSharing();
+            if (session.updateDownload != null) session.updateDownload.cancel();
+        }
         super.onDestroy();
     }
 
@@ -592,6 +798,19 @@ public final class MainActivity extends Activity {
 
     @Override protected void onActivityResult(int request, int result, Intent data) {
         super.onActivityResult(request, result, data);
+        if (request == UPDATE_PERMISSION || request == UPDATE_INSTALL) {
+            session.installingUpdate = false;
+            session.updateFlowVisible = true;
+            if (request == UPDATE_PERMISSION && (android.os.Build.VERSION.SDK_INT < 26
+                    || getPackageManager().canRequestPackageInstalls())) installDownloadedUpdate();
+            else {
+                session.downloadMessage = request == UPDATE_PERMISSION
+                    ? "Installation permission was not granted. Tap Install update to try again."
+                    : "Update is ready. If installation was cancelled, tap Install update to try again.";
+                showUpdateDownload();
+            }
+            return;
+        }
         File requestedSave = request == SAVE ? saveSelection : null;
         if (request == SAVE) saveSelection = null;
         if (result != RESULT_OK || data == null || data.getData() == null) return;

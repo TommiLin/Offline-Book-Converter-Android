@@ -37,7 +37,7 @@ https://github.com/TommiLin/Offline-Book-Converter-Android
 
 The app checks when brought to the foreground and offers a manual check in About. A yellow information icon with a soft pulsing halo indicates an available update. Opening About stops the pulse; skipping that version restores the normal icon color. System animation preferences are respected. Choose Close, Open GitHub, or Skip this version. Skipping suppresses automatic prompts for that version; the update remains accessible from About.
 Publish a stable GitHub Release with tag vX.Y.Z and attach the matching
-OfflineBookConverter-Android-X.Y.Z.apk. Updates open GitHub in the browser.
+OfflineBookConverter-Android-X.Y.Z.apk. Choose Download & install to download the APK with progress inside the app. The APK size, GitHub SHA-256, package, version and signing certificate are checked before Android opens the installation confirmation. On Android 8 and later, allow installation from Book Converter when prompted. Cancel or retry downloads in the update window. GitHub remains available as a fallback. The app does not install updates silently.
 
 ## Build
 
