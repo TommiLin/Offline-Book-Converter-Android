@@ -1135,11 +1135,15 @@ public final class MainActivity extends Activity {
             closeHistory();
             run("Saving for later…", () -> saveDraft(draft));
         });
-        content.addView(later);
+        LinearLayout.LayoutParams laterSpace = new LinearLayout.LayoutParams(-1, dp(48));
+        laterSpace.topMargin = dp(2);
+        content.addView(later, laterSpace);
         Button cancel = button("Cancel", false);
         cancel.setFocusableInTouchMode(true);
         cancel.setOnClickListener(v -> sheet.dismiss());
-        content.addView(cancel);
+        LinearLayout.LayoutParams cancelSpace = new LinearLayout.LayoutParams(-1, dp(48));
+        cancelSpace.topMargin = dp(2);
+        content.addView(cancel, cancelSpace);
         ScrollView scroll = new ScrollView(this);
         scroll.addView(content);
         sheet.setContentView(scroll);

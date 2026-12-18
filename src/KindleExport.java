@@ -22,6 +22,8 @@ final class KindleExport {
         if (legacy) {
             args[args.length - 2] = "--mobi-file-type";
             args[args.length - 1] = "old";
+            if (!Python.isStarted()) Python.start(new AndroidPlatform(context.getApplicationContext()));
+            try (PyObject ignored = Python.getInstance().getModule("kindle_markup").callAttr("apply")) { }
         }
         convert(context, args);
         verify(output, legacy ? 6 : 8);
