@@ -1,15 +1,13 @@
 # Offline Book Converter for Android
 
-Tap **+** to open EPUB, FB2, UTF-8 TXT, MOBI, AZW, AZW3, DOCX, ODT, RTF, HTML, or PDF. Kindle inputs must be DRM-free. PDF import works best with a text layer and can use existing bookmarks. Scans need OCR before import. The book card shows
-the available metadata, file size, input format, and contents entry count. The card stays visible before a book is selected. **Change** picks a different source; **Delete** clears the selection.
+Tap **+** or **Add more** to open one or more EPUB, FB2, UTF-8 TXT, MOBI, AZW, AZW3, DOCX, ODT, RTF, HTML, or PDF files. Kindle inputs must be DRM-free. PDF import works best with a text layer and can use existing bookmarks. Scans need OCR before import. Added books form a queue; the first newly added book becomes current. The book card shows the available metadata, file size, input format, contents entry count, and position in the queue. **Change** opens the loaded books list: tap a book to show its card, **Edit** to make it current and open the editor, or **×** to remove it. **Delete** is not shown on the main card.
 
-
-Open **Edit** or **Convert book** to change the title, author, output format, or contents
-options. Chapter detection looks for headings in EPUBs without a
+Open **Edit** to change the title, author, output format, or contents
+options for the current book. Chapter detection looks for headings in EPUBs without a
 contents list. For unstructured DOCX anthologies, it can recognize repeated
 story headings and bookmarked sections. If the title is missing, the
 app uses the input filename without its extension. **Fix contents layout** controls the flattened in-book
-contents page. Choose **Convert now** or **Save for later**.
+contents page. **Convert N books** converts the whole queue. **Save for later** lets you save the queue as one batch or keep each book as a separate job in History. The editor also keeps **Convert now** and **Save for later** for the current book.
 
 The dark interface has **Convert** and **History** tabs. History shows
 queued jobs in **Saved for later** and completed books under **Today**

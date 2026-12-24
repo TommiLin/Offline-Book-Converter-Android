@@ -23,13 +23,11 @@ import android.view.WindowManager;
 
 public final class MainActivity extends Activity {
     private static final int PICK = 1, SAVE = 2, IMPORT_MOBI = 3, UPDATE_PERMISSION = 4, UPDATE_INSTALL = 5;
-    private Uri source;
-    private String filename;
     private File pending;
     private File saveSelection;
     private FrameLayout screens;
     private ScrollView converterScreen, historyScreen;
-    private Button convertTab, historyTab, change, clearSelection;
+    private Button convertTab, historyTab, change, addMore;
     private float touchX, touchY;
     private static final String[] FORMAT_LABELS = {"EPUB", "MOBI 6 (Kindle 4)", "AZW3", "FB2"};
     private Button choose, convert, save;
@@ -124,7 +122,8 @@ public final class MainActivity extends Activity {
         String resultBanner;
         boolean resultSuccess;
         File result;
-        Draft draft;
+        final java.util.ArrayList<Draft> drafts = new java.util.ArrayList<>();
+        int currentIndex;
         String message;
         MainActivity screen;
         BookServer server;
@@ -157,20 +156,22 @@ public final class MainActivity extends Activity {
         library = new File(getFilesDir(), "converted-books");
         queue = new File(getFilesDir(), "queued-books");
         if (state != null) {
-            source = state.getParcelable("source");
-            filename = state.getString("filename");
-            if (session.draft == null && source != null && filename != null) {
-                session.draft = new Draft();
-                session.draft.uri = source;
-                session.draft.name = filename;
-                session.draft.title = state.getString("draftTitle", "");
-                session.draft.author = state.getString("draftAuthor", "");
-                session.draft.extension = state.getString("draftExtension", ".epub");
-                session.draft.detect = state.getBoolean("draftDetect", true);
-                session.draft.repair = state.getBoolean("draftRepair", true);
-                session.draft.dash = state.getBoolean("draftDash", true);
-                session.draft.size = state.getLong("draftSize", -1);
-                session.draft.added = state.getLong("draftAdded", System.currentTimeMillis());
+            Uri savedSource = state.getParcelable("source");
+            String savedFilename = state.getString("filename");
+            if (session.drafts.isEmpty() && savedSource != null && savedFilename != null) {
+                Draft restored = new Draft();
+                restored.uri = savedSource;
+                restored.name = savedFilename;
+                restored.title = state.getString("draftTitle", "");
+                restored.author = state.getString("draftAuthor", "");
+                restored.extension = state.getString("draftExtension", ".epub");
+                restored.detect = state.getBoolean("draftDetect", true);
+                restored.repair = state.getBoolean("draftRepair", true);
+                restored.dash = state.getBoolean("draftDash", true);
+                restored.size = state.getLong("draftSize", -1);
+                restored.added = state.getLong("draftAdded", System.currentTimeMillis());
+                session.drafts.add(restored);
+                session.currentIndex = 0;
             }
             String requested = state.getString("saveSelection");
             if (requested != null) saveSelection = new File(requested);
@@ -194,7 +195,7 @@ public final class MainActivity extends Activity {
         supported.setPadding(0, dp(5), 0, dp(8));
         titles.addView(supported);
         header.addView(titles, new LinearLayout.LayoutParams(0, -2, 1));
-        add = iconButton(R.drawable.ic_add, "Add book", this::pickBook);
+        add = iconButton(R.drawable.ic_add, "Add books", this::addBooks);
         android.graphics.drawable.GradientDrawable circle = shape(NAVY, 24, 0);
         add.setBackground(new android.graphics.drawable.RippleDrawable(
             android.content.res.ColorStateList.valueOf(0x33263344), circle, null));
@@ -235,22 +236,22 @@ public final class MainActivity extends Activity {
 
         LinearLayout actions = new LinearLayout(this);
         actions.setOrientation(LinearLayout.VERTICAL);
-        choose = button("Edit", false);
+        addMore = button("Add more", false);
         change = button("Change", false);
-        clearSelection = button("Delete", false);
-        for (Button action : new Button[]{change, choose, clearSelection}) {
+        choose = button("Edit", false);
+        for (Button action : new Button[]{addMore, change, choose}) {
             LinearLayout.LayoutParams spacing = new LinearLayout.LayoutParams(-1, dp(48));
             if (actions.getChildCount() > 0) spacing.topMargin = dp(6);
             actions.addView(action, spacing);
         }
-        sourceCard.addView(actions, new LinearLayout.LayoutParams(dp(88), -2));
+        sourceCard.addView(actions, new LinearLayout.LayoutParams(dp(108), -2));
         layout.addView(sourceCard);
 
-        convert = button("Convert book", true);
+        convert = button("Convert books", true);
         LinearLayout.LayoutParams convertSpace = new LinearLayout.LayoutParams(-1, dp(50));
         convertSpace.topMargin = dp(18);
         layout.addView(convert, convertSpace);
-        save = button("Save book", false);
+        save = button("Save for later", false);
         LinearLayout.LayoutParams saveSpace = new LinearLayout.LayoutParams(-1, -2);
         saveSpace.topMargin = dp(10);
         layout.addView(save, saveSpace);
@@ -288,18 +289,14 @@ public final class MainActivity extends Activity {
             intent.setType("*/*");
             startActivityForResult(intent, IMPORT_MOBI);
         });
-        choose.setOnClickListener(v -> editDraft(session.draft));
-        change.setOnClickListener(v -> pickBook());
-        clearSelection.setContentDescription("Remove selected book");
-        clearSelection.setOnClickListener(v -> {
-            session.draft = null;
-            source = null;
-            filename = null;
-            session.message = null;
-            refresh();
+        choose.setOnClickListener(v -> {
+            Draft draft = currentDraft();
+            if (draft != null) editDraft(draft);
         });
-        convert.setOnClickListener(v -> convertBook());
-        save.setOnClickListener(v -> pickSaveDestination(pending));
+        change.setOnClickListener(v -> showLoadedBooks());
+        addMore.setOnClickListener(v -> addBooks());
+        convert.setOnClickListener(v -> convertAllDrafts());
+        save.setOnClickListener(v -> showSaveLaterChoice());
         refresh();
     }
 
@@ -746,11 +743,11 @@ public final class MainActivity extends Activity {
 
     @Override protected void onSaveInstanceState(Bundle state) {
         super.onSaveInstanceState(state);
-        state.putParcelable("source", session.draft == null ? null : source);
+        Draft draft = currentDraft();
+        state.putParcelable("source", draft == null ? null : draft.uri);
         if (saveSelection != null) state.putString("saveSelection", saveSelection.getAbsolutePath());
-        state.putString("filename", filename);
+        state.putString("filename", draft == null ? null : draft.name);
         if (session.result != null) state.putString("pending", session.result.getAbsolutePath());
-        Draft draft = session.draft;
         if (draft != null) {
             state.putString("draftTitle", draft.title);
             state.putString("draftAuthor", draft.author);
@@ -774,22 +771,38 @@ public final class MainActivity extends Activity {
         super.onDestroy();
     }
 
+    private Draft currentDraft() {
+        if (session.drafts.isEmpty()) return null;
+        if (session.currentIndex < 0) session.currentIndex = 0;
+        if (session.currentIndex >= session.drafts.size()) session.currentIndex = session.drafts.size() - 1;
+        return session.drafts.get(session.currentIndex);
+    }
+
+    private void removeFromQueue(Draft draft) {
+        int index = session.drafts.indexOf(draft);
+        if (index < 0) return;
+        session.drafts.remove(index);
+        if (index < session.currentIndex) session.currentIndex--;
+        if (session.currentIndex >= session.drafts.size())
+            session.currentIndex = Math.max(0, session.drafts.size() - 1);
+    }
+
     private void refresh() {
         pending = session.result;
-        Draft draft = session.draft;
-        file.setText(draft == null ? "No book selected"
+        Draft draft = currentDraft();
+        file.setText(draft == null ? "No books loaded"
             : draft.title == null || draft.title.isEmpty() ? displayTitle(draft.name) : draft.title);
         file.setContentDescription(draft == null ? null : draft.name);
         bookInfo.setText(summary(draft));
         status.setText(session.message == null ? "" : session.message);
+        addMore.setEnabled(!session.busy);
         choose.setEnabled(!session.busy && draft != null);
-        change.setText(draft == null ? "Choose book" : "Change");
-        styleButton(change, draft == null);
-        change.setEnabled(!session.busy);
-        clearSelection.setEnabled(!session.busy && draft != null);
+        change.setEnabled(!session.busy && draft != null);
         add.setEnabled(!session.busy);
-        convert.setEnabled(!session.busy && draft != null);
-        save.setEnabled(!session.busy && pending != null);
+        int count = session.drafts.size();
+        convert.setText(count == 0 ? "Convert books" : "Convert " + count + (count == 1 ? " book" : " books"));
+        convert.setEnabled(!session.busy && count > 0);
+        save.setEnabled(!session.busy && count > 0);
         conversionResult.setVisibility(session.resultBanner == null ? View.GONE : View.VISIBLE);
         conversionResult.setText(session.resultBanner);
         conversionResult.setBackground(shape(session.resultSuccess ? 0xff214036 : 0xff49362e, 12, OUTLINE));
@@ -830,33 +843,72 @@ public final class MainActivity extends Activity {
             String name = displayName(uri);
             run("Adding MOBI…", () -> importMobi(uri, name));
         } else if (request == PICK) {
-            String name = displayName(uri);
-            if (name == null || !INPUTS.contains(extensionOf(name))) {
+            java.util.ArrayList<Uri> pickedUris = new java.util.ArrayList<>();
+            android.content.ClipData clip = data.getClipData();
+            if (clip != null) {
+                for (int i = 0; i < clip.getItemCount(); i++) {
+                    Uri picked = clip.getItemAt(i).getUri();
+                    if (picked != null) pickedUris.add(picked);
+                }
+            } else {
+                pickedUris.add(uri);
+            }
+            java.util.ArrayList<Draft> added = new java.util.ArrayList<>();
+            int skipped = 0;
+            for (Uri picked : pickedUris) {
+                String pickedName = displayName(picked);
+                if (pickedName == null || !INPUTS.contains(extensionOf(pickedName))) {
+                    skipped++;
+                    continue;
+                }
+                Draft draft = new Draft();
+                draft.uri = picked;
+                draft.name = pickedName;
+                added.add(draft);
+            }
+            if (added.isEmpty()) {
                 session.message = "Choose one of the supported input formats.";
                 refresh();
                 return;
             }
             session.result = null;
-            source = uri;
-            filename = name;
-            Draft draft = new Draft();
-            draft.uri = uri;
-            draft.name = name;
-            session.draft = draft;
+            int firstAdded = session.drafts.size();
+            session.drafts.addAll(added);
+            session.currentIndex = firstAdded;
+            int skippedCount = skipped;
             run("Reading book details…", () -> {
-                draft.size = fileSize(uri);
-                File normalized = normalizeDraft(draft);
-                try (InputStream in = normalized == null ? draft.open(getContentResolver()) : new FileInputStream(normalized)) {
-                    draft.info = Books.inspect(in, normalized == null ? draft.name : "book.epub");
-                    draft.title = fallbackTitle(draft, draft.info.title);
-                    draft.author = draft.info.author;
-                    if (extensionOf(draft.name).equals(".docx") &&
-                            ("Unknown".equalsIgnoreCase(draft.author) || "AVS Office Studio".equalsIgnoreCase(draft.author)))
-                        draft.author = "";
-                } finally {
-                    if (normalized != null) normalized.delete();
+                java.util.ArrayList<Draft> failed = new java.util.ArrayList<>();
+                String firstError = "";
+                int ready = 0;
+                for (Draft draft : added) {
+                    try {
+                        draft.size = fileSize(draft.uri);
+                        File normalized = normalizeDraft(draft);
+                        try (InputStream in = normalized == null ? draft.open(getContentResolver()) : new FileInputStream(normalized)) {
+                            draft.info = Books.inspect(in, normalized == null ? draft.name : "book.epub");
+                            draft.title = fallbackTitle(draft, draft.info.title);
+                            draft.author = draft.info.author;
+                            if (extensionOf(draft.name).equals(".docx") &&
+                                    ("Unknown".equalsIgnoreCase(draft.author) || "AVS Office Studio".equalsIgnoreCase(draft.author)))
+                                draft.author = "";
+                        } finally {
+                            if (normalized != null) normalized.delete();
+                        }
+                        ready++;
+                    } catch (Exception error) {
+                        failed.add(draft);
+                        if (firstError.isEmpty())
+                            firstError = error.getMessage() == null ? "Could not read book details." : error.getMessage();
+                    }
                 }
-                return "Ready to convert.";
+                for (Draft draft : failed) removeFromQueue(draft);
+                if (ready == 0) throw new IOException(firstError);
+                if (ready == added.size()) {
+                    String base = added.size() == 1 ? "Added 1 book. Ready to convert."
+                        : "Added " + added.size() + " books. Ready to convert.";
+                    return skippedCount == 0 ? base : base + " Skipped " + skippedCount + " unsupported file(s).";
+                }
+                return "Added " + ready + " of " + added.size() + " books. " + firstError;
             });
         } else if (request == SAVE && requestedSave != null) {
             File resultFile = requestedSave;
@@ -873,12 +925,46 @@ public final class MainActivity extends Activity {
         }
     }
 
-    private void convertBook() {
-        if (session.draft != null) editDraft(session.draft);
+    private void convertAllDrafts() {
+        if (session.busy || session.drafts.isEmpty()) return;
+        final java.util.ArrayList<Draft> books = new java.util.ArrayList<>(session.drafts);
+        long forecast = 0;
+        for (Draft draft : books)
+            forecast += ConversionEstimate.initial(draft.size, extensionOf(draft.name), draft.extension);
+        session.result = null;
+        runConversion(books.size(), forecast, () -> {
+            int ok = 0;
+            String firstError = "";
+            for (int i = 0; i < books.size(); i++) {
+                Draft draft = books.get(i);
+                final int index = i;
+                runOnUiThread(() -> session.done = index);
+                try {
+                    exportDraft(draft);
+                    ok++;
+                    removeFromQueue(draft);
+                } catch (Exception | LinkageError error) {
+                    if (firstError.isEmpty())
+                        firstError = error.getMessage() == null ? "Check the book and try again." : error.getMessage();
+                }
+                final int processed = i + 1;
+                runOnUiThread(() -> {
+                    session.done = processed;
+                    if (session.screen != null) session.screen.updateProgress();
+                });
+            }
+            if (ok != books.size())
+                throw new IOException(ok + " of " + books.size() + " books converted. " + firstError);
+            return ok == 1 ? "1 book added to History." : ok + " books added to History.";
+        });
     }
 
     private void convertDraft(Draft draft) {
-        runConversion(1, ConversionEstimate.initial(draft.size, extensionOf(draft.name), draft.extension), () -> exportDraft(draft));
+        runConversion(1, ConversionEstimate.initial(draft.size, extensionOf(draft.name), draft.extension), () -> {
+            String result = exportDraft(draft);
+            removeFromQueue(draft);
+            return result;
+        });
     }
 
     private static String extensionOf(String name) {
@@ -1013,9 +1099,9 @@ public final class MainActivity extends Activity {
                 session.result = null;
                 throw failure;
             }
-            if (draft.folder != null && removeDraft(draft.folder)
-                    && session.draft != null && draft.folder.equals(session.draft.folder)) {
-                session.draft = null;
+            if (draft.folder != null) {
+                File parent = draft.folder.getParentFile();
+                if (removeDraft(draft.folder)) cleanupEmptyBatch(parent);
             }
             String label = extension.substring(1).toUpperCase(Locale.ROOT);
             return links > 0 ? label + " ready. Contents entries: " + links
@@ -1027,13 +1113,90 @@ public final class MainActivity extends Activity {
         }
     }
 
-    private void pickBook() {
+    private void addBooks() {
         if (session.busy) return;
         closeHistory();
         Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT);
         intent.addCategory(Intent.CATEGORY_OPENABLE);
         intent.setType("*/*");
+        intent.putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true);
         startActivityForResult(intent, PICK);
+    }
+
+    private void showLoadedBooks() {
+        if (session.busy || session.drafts.isEmpty()) return;
+        Dialog listDialog = new Dialog(this);
+        LinearLayout content = new LinearLayout(this);
+        content.setOrientation(LinearLayout.VERTICAL);
+        content.setPadding(dp(18), dp(16), dp(18), dp(14));
+        content.setBackground(shape(CARD, 22, OUTLINE));
+        content.addView(label("Loaded books (" + session.drafts.size() + ")", 22, INK, true));
+        ScrollView scroll = new ScrollView(this);
+        LinearLayout rows = new LinearLayout(this);
+        rows.setOrientation(LinearLayout.VERTICAL);
+        for (Draft draft : new java.util.ArrayList<>(session.drafts)) {
+            LinearLayout row = horizontal();
+            row.setBackground(shape(draft == currentDraft() ? 0xff26394e : CARD, 14, draft == currentDraft() ? NAVY : OUTLINE));
+            row.setPadding(dp(14), dp(8), dp(4), dp(8));
+            LinearLayout details = new LinearLayout(this);
+            details.setOrientation(LinearLayout.VERTICAL);
+            String name = draft.title == null || draft.title.isEmpty() ? displayTitle(draft.name) : draft.title;
+            TextView title = label(name, 16, INK, true);
+            title.setMaxLines(1);
+            title.setEllipsize(android.text.TextUtils.TruncateAt.END);
+            details.addView(title);
+            String input = extensionOf(draft.name).replace(".", "").toUpperCase(Locale.ROOT);
+            String size = draft.size < 0 ? "" : " · " + android.text.format.Formatter.formatFileSize(this, draft.size);
+            details.addView(label(input + size, 13, SECONDARY, false));
+            row.addView(details, new LinearLayout.LayoutParams(0, -2, 1));
+            row.setOnClickListener(v -> {
+                int index = session.drafts.indexOf(draft);
+                if (index >= 0) session.currentIndex = index;
+                listDialog.dismiss();
+                refresh();
+            });
+            Button edit = button("Edit", false);
+            edit.setPadding(dp(8), 0, dp(8), 0);
+            edit.setOnClickListener(v -> {
+                int index = session.drafts.indexOf(draft);
+                if (index >= 0) session.currentIndex = index;
+                listDialog.dismiss();
+                refresh();
+                editDraft(draft);
+            });
+            row.addView(edit, new LinearLayout.LayoutParams(dp(66), dp(48)));
+            Button remove = button("×", false);
+            remove.setTextSize(22);
+            remove.setContentDescription("Remove " + name);
+            remove.setOnClickListener(v -> new AlertDialog.Builder(this)
+                .setTitle("Remove book?")
+                .setMessage(name)
+                .setNegativeButton("Cancel", null)
+                .setPositiveButton("Remove", (dialog, which) -> {
+                    removeFromQueue(draft);
+                    listDialog.dismiss();
+                    refresh();
+                    if (!session.drafts.isEmpty()) showLoadedBooks();
+                }).show());
+            row.addView(remove, new LinearLayout.LayoutParams(dp(48), dp(48)));
+            LinearLayout.LayoutParams rowSpace = new LinearLayout.LayoutParams(-1, -2);
+            rowSpace.topMargin = dp(10);
+            rows.addView(row, rowSpace);
+        }
+        scroll.addView(rows);
+        content.addView(scroll, new LinearLayout.LayoutParams(-1, 0, 1));
+        Button close = button("Close", false);
+        close.setOnClickListener(v -> listDialog.dismiss());
+        LinearLayout.LayoutParams closeSpace = new LinearLayout.LayoutParams(-1, dp(44));
+        closeSpace.topMargin = dp(10);
+        content.addView(close, closeSpace);
+        listDialog.setContentView(content);
+        listDialog.show();
+        android.view.Window window = listDialog.getWindow();
+        if (window != null) {
+            window.setBackgroundDrawableResource(android.R.color.transparent);
+            window.setLayout(-1, (int)(getResources().getDisplayMetrics().heightPixels * 0.78));
+        }
     }
 
     private LinearLayout screenTabs() {
@@ -1068,15 +1231,19 @@ public final class MainActivity extends Activity {
 
     private String summary(Draft draft) {
         String missing = "—";
-        String input = draft == null ? missing : draft.name.substring(draft.name.lastIndexOf('.') + 1).toUpperCase(Locale.ROOT);
-        Books.Info info = draft == null ? null : draft.info;
-        String author = draft == null || draft.author == null || draft.author.isEmpty() ? missing : draft.author;
-        String size = draft == null || draft.size < 0 ? missing
+        if (draft == null) {
+            return "Author: —\nSize: —\nFormat: —\nContents entries: —\nLanguage: —";
+        }
+        String input = draft.name.substring(draft.name.lastIndexOf('.') + 1).toUpperCase(Locale.ROOT);
+        Books.Info info = draft.info;
+        String author = draft.author == null || draft.author.isEmpty() ? missing : draft.author;
+        String size = draft.size < 0 ? missing
             : android.text.format.Formatter.formatFileSize(this, draft.size);
         String chapters = info == null ? missing : info.chapters > 0 ? Integer.toString(info.chapters) : "None listed";
         String language = info == null || info.language.isEmpty() || "und".equals(info.language) ? missing : info.language;
         return "Author: " + author + "\nSize: " + size + "\nFormat: " + input
-            + "\nContents entries: " + chapters + "\nLanguage: " + language;
+            + "\nContents entries: " + chapters + "\nLanguage: " + language
+            + "\nBook " + (session.currentIndex + 1) + " of " + session.drafts.size();
     }
 
     private TextView section(String name) {
@@ -1177,13 +1344,89 @@ public final class MainActivity extends Activity {
         return box;
     }
 
+    private void showSaveLaterChoice() {
+        if (session.busy || session.drafts.isEmpty()) return;
+        final java.util.ArrayList<Draft> books = new java.util.ArrayList<>(session.drafts);
+        if (books.size() == 1) {
+            run("Saving for later…", () -> saveDraft(books.get(0)));
+            return;
+        }
+        new AlertDialog.Builder(this).setTitle("Save for later")
+            .setMessage(books.size() + " books in queue")
+            .setItems(new String[]{"Save as batch", "Save as separate books"}, (dialog, which) -> {
+                if (which == 0) run("Saving batch for later…", () -> saveBatch(books));
+                else run("Saving books for later…", () -> saveDraftsSeparately(books));
+            })
+            .setNegativeButton("Cancel", null).show();
+    }
+
+    private String saveDraftsSeparately(java.util.List<Draft> books) throws Exception {
+        for (Draft draft : books) saveDraft(draft);
+        return books.size() == 1 ? "Saved 1 book for later. Open History to continue."
+            : books.size() + " books saved separately. Open History to continue.";
+    }
+
+    private String saveBatch(java.util.List<Draft> books) throws Exception {
+        File batchFolder = new File(queue, java.util.UUID.randomUUID().toString());
+        if (!batchFolder.mkdirs()) throw new IOException("Could not create a saved batch.");
+        java.util.ArrayList<File> oldFolders = new java.util.ArrayList<>();
+        try {
+            for (int i = 0; i < books.size(); i++) {
+                Draft draft = books.get(i);
+                File itemFolder = new File(batchFolder, "book-" + i);
+                if (!itemFolder.mkdirs()) throw new IOException("Could not create a saved batch item.");
+                oldFolders.add(draft.folder);
+                writeDraft(draft, itemFolder, true);
+            }
+            writeTextFile(new File(batchFolder, "batch.json"),
+                "{\"added\":" + System.currentTimeMillis() + "}");
+            for (File old : oldFolders) {
+                if (old == null) continue;
+                File parent = old.getParentFile();
+                if (parent == null) continue;
+                if (parent.equals(queue) || isBatchFolder(parent)) {
+                    removeDraft(old);
+                    if (isBatchFolder(parent)) cleanupEmptyBatch(parent);
+                }
+            }
+            return "Saved batch of " + books.size() + " books for later. Open History to continue.";
+        } catch (Exception failure) {
+            for (int i = 0; i < oldFolders.size() && i < books.size(); i++)
+                books.get(i).folder = oldFolders.get(i);
+            deleteBatchFolder(batchFolder);
+            throw failure;
+        }
+    }
+
     private String saveDraft(Draft draft) throws Exception {
-        boolean fresh = draft.folder == null;
-        File folder = fresh ? new File(queue, java.util.UUID.randomUUID().toString()) : draft.folder;
+        File oldFolder = draft.folder;
+        boolean inBatch = oldFolder != null && isBatchFolder(oldFolder.getParentFile());
+        boolean fresh = oldFolder == null || inBatch;
+        File folder = fresh ? new File(queue, java.util.UUID.randomUUID().toString()) : oldFolder;
         if (fresh && !folder.mkdirs()) throw new IOException("Could not create a saved job.");
         try {
+            writeDraft(draft, folder, fresh);
+            if (inBatch) {
+                File parent = oldFolder.getParentFile();
+                removeDraft(oldFolder);
+                cleanupEmptyBatch(parent);
+            }
+            return "Saved for later. Open History to continue.";
+        } catch (Exception failure) {
             if (fresh) {
-                try (InputStream in = draft.open(getContentResolver());
+                removeDraft(folder);
+                draft.folder = oldFolder;
+            }
+            throw failure;
+        }
+    }
+
+    private void writeDraft(Draft draft, File folder, boolean copySource) throws Exception {
+        File oldFolder = draft.folder;
+        try {
+            if (copySource) {
+                try (InputStream in = (oldFolder == null ? draft.open(getContentResolver())
+                        : new FileInputStream(new File(oldFolder, "book")));
                      OutputStream out = new FileOutputStream(new File(folder, "book"))) {
                     byte[] buffer = new byte[8192];
                     long total = 0;
@@ -1195,20 +1438,22 @@ public final class MainActivity extends Activity {
                     }
                 }
             }
-            android.util.AtomicFile metadata = new android.util.AtomicFile(new File(folder, "job.json"));
-            byte[] job = Books.utf(draft.json().toString());
-            FileOutputStream output = metadata.startWrite();
-            try {
-                output.write(job);
-                metadata.finishWrite(output);
-            } catch (IOException failure) {
-                metadata.failWrite(output);
-                throw failure;
-            }
+            writeTextFile(new File(folder, "job.json"), draft.json().toString());
             draft.folder = folder;
-            return "Saved for later. Open History to continue.";
         } catch (Exception failure) {
-            if (fresh) removeDraft(folder);
+            draft.folder = oldFolder;
+            throw failure;
+        }
+    }
+
+    private void writeTextFile(File file, String text) throws Exception {
+        android.util.AtomicFile metadata = new android.util.AtomicFile(file);
+        FileOutputStream output = metadata.startWrite();
+        try {
+            output.write(Books.utf(text));
+            metadata.finishWrite(output);
+        } catch (IOException failure) {
+            metadata.failWrite(output);
             throw failure;
         }
     }
@@ -1219,6 +1464,44 @@ public final class MainActivity extends Activity {
         new File(folder, "book").delete();
         folder.delete();
         return true;
+    }
+
+    private boolean isBatchFolder(File folder) {
+        return folder != null && folder.isDirectory() && new File(folder, "batch.json").isFile();
+    }
+
+    private java.util.List<File> batchItems(File batch) {
+        java.util.List<File> result = new java.util.ArrayList<>();
+        File[] children = batch == null ? null : batch.listFiles(File::isDirectory);
+        if (children != null) {
+            java.util.Arrays.sort(children, java.util.Comparator.comparing(File::getName));
+            for (File child : children)
+                if (new File(child, "job.json").isFile() && new File(child, "book").isFile()) result.add(child);
+        }
+        return result;
+    }
+
+    private void cleanupEmptyBatch(File parent) {
+        if (!isBatchFolder(parent) || !batchItems(parent).isEmpty()) return;
+        new File(parent, "batch.json").delete();
+        parent.delete();
+    }
+
+    private boolean deleteBatchFolder(File batch) {
+        boolean ok = true;
+        for (File item : batchItems(batch)) ok &= removeDraft(item);
+        new File(batch, "batch.json").delete();
+        batch.delete();
+        return ok && !batch.exists();
+    }
+
+    private void detachDraftsUnder(File target) {
+        String prefix = target.getAbsolutePath() + File.separator;
+        for (Draft draft : new java.util.ArrayList<>(session.drafts)) {
+            if (draft.folder == null) continue;
+            String path = draft.folder.getAbsolutePath();
+            if (draft.folder.equals(target) || path.startsWith(prefix)) removeFromQueue(draft);
+        }
     }
 
     private void addQueuedRow(LinearLayout list, File folder) {
@@ -1235,21 +1518,21 @@ public final class MainActivity extends Activity {
                 row.addView(selectionBox(folder));
                 title.setOnClickListener(v -> toggleSelection(folder));
             } else {
-            row.addView(iconButton(R.drawable.ic_repeat, "Convert saved book", () -> {
-                closeHistory();
-                editDraft(draft);
-            }), actionSize());
-            row.addView(iconButton(R.drawable.ic_delete, "Delete saved job", () -> {
-                new AlertDialog.Builder(this).setTitle("Delete saved job?")
-                    .setMessage(name).setNegativeButton("Cancel", null)
-                    .setPositiveButton("Delete", (dialog, button) -> {
-                        if (removeDraft(folder)) {
-                            if (session.draft != null && folder.equals(session.draft.folder)) session.draft = null;
-                        } else session.message = "Could not delete the saved job.";
-                        refresh();
-                        showHistory();
-                    }).show();
-            }), actionSize());
+                row.addView(iconButton(R.drawable.ic_repeat, "Convert saved book", () -> {
+                    closeHistory();
+                    editDraft(draft);
+                }), actionSize());
+                row.addView(iconButton(R.drawable.ic_delete, "Delete saved job", () -> {
+                    new AlertDialog.Builder(this).setTitle("Delete saved job?")
+                        .setMessage(name).setNegativeButton("Cancel", null)
+                        .setPositiveButton("Delete", (dialog, button) -> {
+                            if (removeDraft(folder)) {
+                                detachDraftsUnder(folder);
+                            } else session.message = "Could not delete the saved job.";
+                            refresh();
+                            showHistory();
+                        }).show();
+                }), actionSize());
             }
             LinearLayout.LayoutParams item = new LinearLayout.LayoutParams(-1, -2);
             item.topMargin = dp(8);
@@ -1257,6 +1540,50 @@ public final class MainActivity extends Activity {
         } catch (Exception error) {
             list.addView(label("A saved job could not be opened.", 14, SECONDARY, false));
         }
+    }
+
+    private void addBatchRow(LinearLayout list, File batch) {
+        java.util.List<File> items = batchItems(batch);
+        if (items.isEmpty()) return;
+        java.util.List<String> names = new java.util.ArrayList<>();
+        for (File item : items) {
+            try {
+                Draft draft = Draft.read(item);
+                names.add(draft.title.isEmpty() ? displayTitle(draft.name) : draft.title);
+            } catch (Exception ignored) { }
+        }
+        String joined = android.text.TextUtils.join(" · ", names);
+        LinearLayout row = horizontal();
+        row.setBackground(shape(0xff26394e, 12, OUTLINE));
+        row.setPadding(dp(10), dp(3), 0, dp(3));
+        TextView title = label("Batch · " + items.size() + " books\nPending · " + joined, 14, INK, true);
+        title.setMaxLines(3);
+        title.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        row.addView(title, new LinearLayout.LayoutParams(0, -2, 1));
+        if (selecting) {
+            row.addView(selectionBox(batch));
+            title.setOnClickListener(v -> toggleSelection(batch));
+        } else {
+            row.addView(iconButton(R.drawable.ic_repeat, "Convert saved batch", () -> {
+                closeHistory();
+                convertBatch(items, null);
+            }), actionSize());
+            row.addView(iconButton(R.drawable.ic_delete, "Delete saved batch", () -> {
+                new AlertDialog.Builder(this).setTitle("Delete saved batch?")
+                    .setMessage(items.size() + " books:\n" + joined)
+                    .setNegativeButton("Cancel", null)
+                    .setPositiveButton("Delete", (dialog, button) -> {
+                        if (deleteBatchFolder(batch)) {
+                            detachDraftsUnder(batch);
+                        } else session.message = "Could not delete the saved batch.";
+                        refresh();
+                        showHistory();
+                    }).show();
+            }), actionSize());
+        }
+        LinearLayout.LayoutParams item = new LinearLayout.LayoutParams(-1, -2);
+        item.topMargin = dp(8);
+        list.addView(row, item);
     }
 
     private void pickSaveDestination(File book) {
@@ -1315,16 +1642,29 @@ public final class MainActivity extends Activity {
         scroll.setFillViewport(true);
         LinearLayout list = new LinearLayout(this);
         list.setOrientation(LinearLayout.VERTICAL);
-        File[] drafts = queue.listFiles(folder -> new File(folder, "job.json").isFile());
+        File[] queueEntries = queue.listFiles(File::isDirectory);
+        java.util.List<File> drafts = new java.util.ArrayList<>();
+        java.util.List<File> batches = new java.util.ArrayList<>();
+        if (queueEntries != null) {
+            for (File folder : queueEntries) {
+                if (isBatchFolder(folder)) batches.add(folder);
+                else if (new File(folder, "job.json").isFile()) drafts.add(folder);
+            }
+        }
+        java.util.Comparator<File> recentFirst = java.util.Comparator.comparingLong(File::lastModified).reversed();
+        batches.sort(recentFirst);
+        drafts.sort(recentFirst);
         java.util.List<File> available = new java.util.ArrayList<>(java.util.Arrays.asList(books));
-        if (drafts != null) available.addAll(java.util.Arrays.asList(drafts));
+        available.addAll(batches);
+        available.addAll(drafts);
         selected.retainAll(available);
         if (!available.isEmpty()) addSelectionControls(list, available);
-        if (drafts != null && drafts.length > 0) {
+        if (!batches.isEmpty() || !drafts.isEmpty()) {
             list.addView(section("Saved for later"));
+            for (File batch : batches) addBatchRow(list, batch);
             for (File folder : drafts) addQueuedRow(list, folder);
         }
-        if (books.length == 0 && (drafts == null || drafts.length == 0)) {
+        if (books.length == 0 && batches.isEmpty() && drafts.isEmpty()) {
             TextView empty = label("No books are stored in the app.", 15, SECONDARY, false);
             empty.setPadding(dp(8), dp(16), 0, 0);
             list.addView(empty);
@@ -1465,8 +1805,13 @@ public final class MainActivity extends Activity {
     }
 
     private void convertBatch(java.util.List<File> books, String output) {
-        long forecast = 0;
+        final java.util.ArrayList<File> items = new java.util.ArrayList<>();
         for (File book : books) {
+            if (book.isDirectory() && isBatchFolder(book)) items.addAll(batchItems(book));
+            else items.add(book);
+        }
+        long forecast = 0;
+        for (File book : items) {
             if (book.isDirectory()) {
                 try {
                     Draft draft = Draft.read(book);
@@ -1476,11 +1821,11 @@ public final class MainActivity extends Activity {
             } else forecast += ConversionEstimate.initial(book.length(), extensionOf(book.getName()),
                 output == null ? extensionOf(book.getName()) : output);
         }
-        runConversion(books.size(), forecast, () -> {
+        runConversion(items.size(), forecast, () -> {
             int ok = 0;
             String firstError = "";
-            for (int i = 0; i < books.size(); i++) {
-                File book = books.get(i);
+            for (int i = 0; i < items.size(); i++) {
+                File book = items.get(i);
                 final int index = i;
                 runOnUiThread(() -> session.done = index);
                 try {
@@ -1502,8 +1847,8 @@ public final class MainActivity extends Activity {
                     if (session.screen != null) session.screen.updateProgress();
                 });
             }
-            if (ok != books.size())
-                throw new IOException(ok + " of " + books.size() + " books converted. " + firstError);
+            if (ok != items.size())
+                throw new IOException(ok + " of " + items.size() + " books converted. " + firstError);
             return ok + " books added to History.";
         });
     }
@@ -1515,11 +1860,19 @@ public final class MainActivity extends Activity {
             .setPositiveButton("Delete", (dialog, button) -> {
                 int deleted = 0;
                 for (File book : books) {
-                    boolean removed = book.isDirectory() ? removeDraft(book) : deleteHistoryBook(book);
+                    boolean removed;
+                    if (book.isDirectory() && isBatchFolder(book)) {
+                        removed = deleteBatchFolder(book);
+                        if (removed) detachDraftsUnder(book);
+                    } else if (book.isDirectory()) {
+                        removed = removeDraft(book);
+                        if (removed) detachDraftsUnder(book);
+                    } else {
+                        removed = deleteHistoryBook(book);
+                    }
                     if (!removed) continue;
                     selected.remove(book);
                     if (book.equals(session.result)) session.result = null;
-                    if (session.draft != null && book.equals(session.draft.folder)) session.draft = null;
                     deleted++;
                 }
                 selecting = !selected.isEmpty();
