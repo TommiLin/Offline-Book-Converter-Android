@@ -1769,8 +1769,9 @@ public final class MainActivity extends Activity {
             row.addView(selectionBox(batch));
             title.setOnClickListener(v -> toggleSelection(batch));
         } else {
-            row.addView(iconButton(R.drawable.ic_repeat, "Convert saved batch",
-                () -> showSavedBatchConversion(items)), actionSize());
+            row.setOnClickListener(v -> restoreSavedBatch(batch));
+            row.addView(iconButton(R.drawable.ic_repeat, "Open saved batch in Convert",
+                () -> restoreSavedBatch(batch)), actionSize());
             row.addView(iconButton(R.drawable.ic_delete, "Delete saved batch", () -> {
                 new AlertDialog.Builder(this).setTitle("Delete saved batch?")
                     .setMessage(items.size() + " books:\n" + joined)
@@ -1789,32 +1790,60 @@ public final class MainActivity extends Activity {
         list.addView(row, item);
     }
 
-    private void showSavedBatchConversion(java.util.List<File> items) {
-        if (session.busy || items.isEmpty()) return;
-        final java.util.ArrayList<Draft> drafts = new java.util.ArrayList<>();
+    private void restoreSavedBatch(File batch) {
+        if (session.busy) return;
+        java.util.List<File> items = batchItems(batch);
+        final java.util.ArrayList<Draft> loaded = new java.util.ArrayList<>();
         for (File item : items) {
             try {
-                drafts.add(Draft.read(item));
+                loaded.add(Draft.read(item));
             } catch (Exception ignored) { }
         }
-        if (drafts.isEmpty()) return;
-        int customized = 0;
-        for (Draft draft : drafts) if (draft.customized) customized++;
-        final java.util.ArrayList<File> files = new java.util.ArrayList<>(items);
-        Runnable convert = () -> {
-            closeHistory();
-            convertBatch(files, null);
-        };
-        if (customized == 0) {
-            showCommonConversionSettings(drafts, convert);
+        if (loaded.isEmpty()) {
+            session.message = "This saved batch could not be opened.";
+            refresh();
+            showHistory();
             return;
         }
-        int count = drafts.size();
-        showChoiceSheet("INDIVIDUAL SETTINGS",
-            "Convert " + count + (count == 1 ? " book" : " books"),
-            individualSettingsSummary(drafts, customized),
-            "Convert with individual settings", convert,
-            "Set one format for all", () -> showCommonConversionSettings(drafts, convert));
+        boolean same = session.drafts.size() == loaded.size();
+        if (same) {
+            for (int i = 0; i < loaded.size(); i++) {
+                File currentFolder = session.drafts.get(i).folder;
+                File loadedFolder = loaded.get(i).folder;
+                if (currentFolder == null || loadedFolder == null
+                        || !currentFolder.getAbsolutePath().equals(loadedFolder.getAbsolutePath())) {
+                    same = false;
+                    break;
+                }
+            }
+        }
+        if (same) {
+            closeHistory();
+            refresh();
+            return;
+        }
+        if (!session.drafts.isEmpty()) {
+            new AlertDialog.Builder(this).setTitle("Replace current queue?")
+                .setMessage("Loading this saved batch will replace "
+                    + session.drafts.size() + (session.drafts.size() == 1 ? " book" : " books")
+                    + " currently in Convert.")
+                .setNegativeButton("Cancel", null)
+                .setPositiveButton("Load batch", (dialog, button) -> loadSavedBatch(loaded))
+                .show();
+            return;
+        }
+        loadSavedBatch(loaded);
+    }
+
+    private void loadSavedBatch(java.util.List<Draft> loaded) {
+        session.drafts.clear();
+        session.drafts.addAll(loaded);
+        session.currentIndex = 0;
+        session.result = null;
+        session.message = loaded.size() + (loaded.size() == 1 ? " book loaded from saved batch."
+            : " books loaded from saved batch.");
+        closeHistory();
+        refresh();
     }
 
     private void pickSaveDestination(File book) {
