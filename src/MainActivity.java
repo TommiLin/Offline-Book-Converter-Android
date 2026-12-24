@@ -940,6 +940,78 @@ public final class MainActivity extends Activity {
         }
     }
 
+    private static String formatLabel(String extension) {
+        int index = java.util.Arrays.asList(FORMATS).indexOf(extension);
+        return index >= 0 ? FORMAT_LABELS[index] : extension;
+    }
+
+    private String individualSettingsSummary(int customized) {
+        int count = session.drafts.size();
+        StringBuilder out = new StringBuilder();
+        out.append(customized).append(" of ").append(count)
+            .append(count == 1 ? " book has" : " books have").append(" individual settings:");
+        int shown = Math.min(count, 6);
+        for (int i = 0; i < shown; i++) {
+            Draft draft = session.drafts.get(i);
+            String name = draft.title == null || draft.title.isEmpty() ? displayTitle(draft.name) : draft.title;
+            out.append("\n").append(name).append(" — ").append(formatLabel(draft.extension));
+        }
+        if (count > shown) out.append("\n…and ").append(count - shown).append(" more");
+        return out.toString();
+    }
+
+    private void showChoiceSheet(String sectionTitle, String title, String message,
+                                 String firstLabel, Runnable firstAction,
+                                 String secondLabel, Runnable secondAction) {
+        Dialog sheet = new Dialog(this);
+        LinearLayout content = new LinearLayout(this);
+        content.setOrientation(LinearLayout.VERTICAL);
+        content.setPadding(dp(18), dp(10), dp(18), dp(18));
+        content.setBackground(shape(CARD, 22, OUTLINE));
+        View handle = new View(this);
+        handle.setBackground(shape(SECONDARY, 2, 0));
+        LinearLayout.LayoutParams grip = new LinearLayout.LayoutParams(dp(36), dp(4));
+        grip.gravity = android.view.Gravity.CENTER_HORIZONTAL;
+        content.addView(handle, grip);
+        content.addView(section(sectionTitle));
+        content.addView(label(title, 22, INK, true));
+        TextView description = label(message, 14, SECONDARY, false);
+        description.setPadding(0, dp(6), 0, dp(12));
+        description.setLineSpacing(dp(3), 1);
+        content.addView(description);
+        Button first = button(firstLabel, true);
+        first.setOnClickListener(v -> {
+            sheet.dismiss();
+            firstAction.run();
+        });
+        content.addView(first, new LinearLayout.LayoutParams(-1, dp(48)));
+        Button second = button(secondLabel, false);
+        second.setOnClickListener(v -> {
+            sheet.dismiss();
+            secondAction.run();
+        });
+        LinearLayout.LayoutParams secondSpace = new LinearLayout.LayoutParams(-1, dp(48));
+        secondSpace.topMargin = dp(6);
+        content.addView(second, secondSpace);
+        Button cancel = button("Cancel", false);
+        cancel.setFocusableInTouchMode(true);
+        cancel.setOnClickListener(v -> sheet.dismiss());
+        LinearLayout.LayoutParams cancelSpace = new LinearLayout.LayoutParams(-1, dp(48));
+        cancelSpace.topMargin = dp(2);
+        content.addView(cancel, cancelSpace);
+        ScrollView scroll = new ScrollView(this);
+        scroll.addView(content);
+        sheet.setContentView(scroll);
+        cancel.requestFocus();
+        sheet.show();
+        android.view.Window window = sheet.getWindow();
+        window.setSoftInputMode(android.view.WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_HIDDEN
+            | android.view.WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
+        window.setBackgroundDrawableResource(android.R.color.transparent);
+        window.setGravity(android.view.Gravity.BOTTOM);
+        window.setLayout(-1, -2);
+    }
+
     private void requestConvertAll() {
         if (session.busy || session.drafts.isEmpty()) return;
         int customized = 0;
@@ -949,16 +1021,11 @@ public final class MainActivity extends Activity {
             return;
         }
         int count = session.drafts.size();
-        String title = "Convert " + count + (count == 1 ? " book" : " books");
-        String message = customized + " of " + count
-            + (count == 1 ? " book has" : " books have") + " individual settings.";
-        new AlertDialog.Builder(this).setTitle(title)
-            .setMessage(message)
-            .setItems(new String[]{"Use individual settings", "Choose common settings"}, (dialog, which) -> {
-                if (which == 0) startConvertAllDrafts();
-                else showCommonConversionSettings();
-            })
-            .setNegativeButton("Cancel", null).show();
+        showChoiceSheet("INDIVIDUAL SETTINGS",
+            "Convert " + count + (count == 1 ? " book" : " books"),
+            individualSettingsSummary(customized),
+            "Convert with individual settings", this::startConvertAllDrafts,
+            "Set one format for all", this::showCommonConversionSettings);
     }
 
     private void showCommonConversionSettings() {
@@ -1477,13 +1544,10 @@ public final class MainActivity extends Activity {
             run("Saving for later…", () -> saveDraft(books.get(0)));
             return;
         }
-        new AlertDialog.Builder(this).setTitle("Save for later")
-            .setMessage(books.size() + " books in queue")
-            .setItems(new String[]{"Save as batch", "Save as separate books"}, (dialog, which) -> {
-                if (which == 0) run("Saving batch for later…", () -> saveBatch(books));
-                else run("Saving books for later…", () -> saveDraftsSeparately(books));
-            })
-            .setNegativeButton("Cancel", null).show();
+        showChoiceSheet("SAVE FOR LATER", "Save for later",
+            books.size() + " books in queue",
+            "Save as batch", () -> run("Saving batch for later…", () -> saveBatch(books)),
+            "Save as separate books", () -> run("Saving books for later…", () -> saveDraftsSeparately(books)));
     }
 
     private String saveDraftsSeparately(java.util.List<Draft> books) throws Exception {
