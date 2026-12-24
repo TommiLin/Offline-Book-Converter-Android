@@ -945,14 +945,14 @@ public final class MainActivity extends Activity {
         return index >= 0 ? FORMAT_LABELS[index] : extension;
     }
 
-    private String individualSettingsSummary(int customized) {
-        int count = session.drafts.size();
+    private String individualSettingsSummary(java.util.List<Draft> drafts, int customized) {
+        int count = drafts.size();
         StringBuilder out = new StringBuilder();
         out.append(customized).append(" of ").append(count)
             .append(count == 1 ? " book has" : " books have").append(" individual settings:");
         int shown = Math.min(count, 6);
         for (int i = 0; i < shown; i++) {
-            Draft draft = session.drafts.get(i);
+            Draft draft = drafts.get(i);
             String name = draft.title == null || draft.title.isEmpty() ? displayTitle(draft.name) : draft.title;
             out.append("\n").append(name).append(" — ").append(formatLabel(draft.extension));
         }
@@ -1023,16 +1023,23 @@ public final class MainActivity extends Activity {
         int count = session.drafts.size();
         showChoiceSheet("INDIVIDUAL SETTINGS",
             "Convert " + count + (count == 1 ? " book" : " books"),
-            individualSettingsSummary(customized),
+            individualSettingsSummary(session.drafts, customized),
             "Convert with individual settings", this::startConvertAllDrafts,
             "Set one format for all", this::showCommonConversionSettings);
     }
 
     private void showCommonConversionSettings() {
-        Draft base = currentDraft();
-        if (base == null && !session.drafts.isEmpty()) base = session.drafts.get(0);
-        if (base == null) return;
+        if (session.busy || session.drafts.isEmpty()) return;
+        showCommonConversionSettings(session.drafts, this::startConvertAllDrafts);
+    }
+
+    private void showCommonConversionSettings(java.util.List<Draft> targets, Runnable onConfirm) {
+        if (targets.isEmpty()) return;
+        Draft base = targets == session.drafts ? currentDraft() : targets.get(0);
+        if (base == null) base = targets.get(0);
         final Draft source = base;
+        final java.util.List<Draft> books = new java.util.ArrayList<>(targets);
+        int count = books.size();
         Dialog sheet = new Dialog(this);
         LinearLayout content = new LinearLayout(this);
         content.setOrientation(LinearLayout.VERTICAL);
@@ -1044,7 +1051,7 @@ public final class MainActivity extends Activity {
         grip.gravity = android.view.Gravity.CENTER_HORIZONTAL;
         content.addView(handle, grip);
         content.addView(section("CONVERSION SETTINGS"));
-        content.addView(label("Apply to all " + session.drafts.size() + " books", 22, INK, true));
+        content.addView(label("Apply to all " + count + (count == 1 ? " book" : " books"), 22, INK, true));
         content.addView(section("Output format"));
         Spinner output = new Spinner(this);
         ArrayAdapter<String> choices = new ArrayAdapter<>(this, android.R.layout.simple_spinner_dropdown_item, FORMAT_LABELS);
@@ -1058,22 +1065,30 @@ public final class MainActivity extends Activity {
         example.setPadding(dp(12), 0, 0, dp(10));
         content.addView(example);
         LinearLayout buttons = horizontal();
-        Button confirm = button("Convert " + session.drafts.size()
-            + (session.drafts.size() == 1 ? " book" : " books"), true);
+        Button confirm = button("Convert " + count + (count == 1 ? " book" : " books"), true);
         confirm.setOnClickListener(v -> {
             String selectedFormat = FORMATS[output.getSelectedItemPosition()];
             boolean selectedDetect = detect.isChecked();
             boolean selectedRepair = repair.isChecked();
             boolean selectedDash = dash.isChecked();
-            for (Draft draft : session.drafts) {
-                draft.extension = selectedFormat;
-                draft.detect = selectedDetect;
-                draft.repair = selectedRepair;
-                draft.dash = selectedDash;
-                draft.customized = false;
+            try {
+                for (Draft draft : books) {
+                    draft.extension = selectedFormat;
+                    draft.detect = selectedDetect;
+                    draft.repair = selectedRepair;
+                    draft.dash = selectedDash;
+                    draft.customized = false;
+                    if (draft.folder != null)
+                        writeTextFile(new File(draft.folder, "job.json"), draft.json().toString());
+                }
+            } catch (Exception error) {
+                new AlertDialog.Builder(this).setMessage("Could not save conversion settings: "
+                    + (error.getMessage() == null ? "unknown error" : error.getMessage()))
+                    .setPositiveButton("Close", null).show();
+                return;
             }
             sheet.dismiss();
-            startConvertAllDrafts();
+            onConfirm.run();
         });
         Button cancel = button("Cancel", false);
         cancel.setFocusableInTouchMode(true);
@@ -1754,10 +1769,8 @@ public final class MainActivity extends Activity {
             row.addView(selectionBox(batch));
             title.setOnClickListener(v -> toggleSelection(batch));
         } else {
-            row.addView(iconButton(R.drawable.ic_repeat, "Convert saved batch", () -> {
-                closeHistory();
-                convertBatch(items, null);
-            }), actionSize());
+            row.addView(iconButton(R.drawable.ic_repeat, "Convert saved batch",
+                () -> showSavedBatchConversion(items)), actionSize());
             row.addView(iconButton(R.drawable.ic_delete, "Delete saved batch", () -> {
                 new AlertDialog.Builder(this).setTitle("Delete saved batch?")
                     .setMessage(items.size() + " books:\n" + joined)
@@ -1774,6 +1787,34 @@ public final class MainActivity extends Activity {
         LinearLayout.LayoutParams item = new LinearLayout.LayoutParams(-1, -2);
         item.topMargin = dp(8);
         list.addView(row, item);
+    }
+
+    private void showSavedBatchConversion(java.util.List<File> items) {
+        if (session.busy || items.isEmpty()) return;
+        final java.util.ArrayList<Draft> drafts = new java.util.ArrayList<>();
+        for (File item : items) {
+            try {
+                drafts.add(Draft.read(item));
+            } catch (Exception ignored) { }
+        }
+        if (drafts.isEmpty()) return;
+        int customized = 0;
+        for (Draft draft : drafts) if (draft.customized) customized++;
+        final java.util.ArrayList<File> files = new java.util.ArrayList<>(items);
+        Runnable convert = () -> {
+            closeHistory();
+            convertBatch(files, null);
+        };
+        if (customized == 0) {
+            showCommonConversionSettings(drafts, convert);
+            return;
+        }
+        int count = drafts.size();
+        showChoiceSheet("INDIVIDUAL SETTINGS",
+            "Convert " + count + (count == 1 ? " book" : " books"),
+            individualSettingsSummary(drafts, customized),
+            "Convert with individual settings", convert,
+            "Set one format for all", () -> showCommonConversionSettings(drafts, convert));
     }
 
     private void pickSaveDestination(File book) {
