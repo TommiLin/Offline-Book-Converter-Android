@@ -10,8 +10,8 @@ try {
     if ($LASTEXITCODE -ne 0) { throw "Android build failed ($LASTEXITCODE)." }
     New-Item -ItemType Directory -Force dist | Out-Null
     $signer = Join-Path $Sdk 'build-tools/36.0.0/apksigner.bat'
-    & $signer sign --ks $Keystore --ks-pass pass:android --ks-key-alias androiddebugkey --out dist/OfflineBookConverter-Android-0.1.23.apk build/outputs/apk/debug/OfflineBookConverter-debug-unsigned.apk
+    & $signer sign --ks $Keystore --ks-pass pass:android --ks-key-alias androiddebugkey --out dist/OfflineBookConverter-Android-0.1.24.apk build/outputs/apk/debug/OfflineBookConverter-debug-unsigned.apk
     if ($LASTEXITCODE -ne 0) { throw "APK signing failed ($LASTEXITCODE)." }
-    & $signer verify dist/OfflineBookConverter-Android-0.1.23.apk
+    & $signer verify dist/OfflineBookConverter-Android-0.1.24.apk
     if ($LASTEXITCODE -ne 0) { throw 'APK signature verification failed.' }
 } finally { Pop-Location }

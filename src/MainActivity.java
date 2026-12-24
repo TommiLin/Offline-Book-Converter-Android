@@ -837,20 +837,22 @@ public final class MainActivity extends Activity {
         }
         File requestedSave = request == SAVE ? saveSelection : null;
         if (request == SAVE) saveSelection = null;
-        if (result != RESULT_OK || data == null || data.getData() == null) return;
+        if (result != RESULT_OK || data == null) return;
         Uri uri = data.getData();
+        android.content.ClipData multi = request == PICK ? data.getClipData() : null;
+        boolean hasMultiple = multi != null && multi.getItemCount() > 0;
+        if (uri == null && !hasMultiple) return;
         if (request == IMPORT_MOBI) {
             String name = displayName(uri);
             run("Adding MOBI…", () -> importMobi(uri, name));
         } else if (request == PICK) {
             java.util.ArrayList<Uri> pickedUris = new java.util.ArrayList<>();
-            android.content.ClipData clip = data.getClipData();
-            if (clip != null) {
-                for (int i = 0; i < clip.getItemCount(); i++) {
-                    Uri picked = clip.getItemAt(i).getUri();
+            if (multi != null) {
+                for (int i = 0; i < multi.getItemCount(); i++) {
+                    Uri picked = multi.getItemAt(i).getUri();
                     if (picked != null) pickedUris.add(picked);
                 }
-            } else {
+            } else if (uri != null) {
                 pickedUris.add(uri);
             }
             java.util.ArrayList<Draft> added = new java.util.ArrayList<>();
