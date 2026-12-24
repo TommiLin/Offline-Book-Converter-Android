@@ -7,7 +7,7 @@ options for the current book. Chapter detection looks for headings in EPUBs with
 contents list. For unstructured DOCX anthologies, it can recognize repeated
 story headings and bookmarked sections. If the title is missing, the
 app uses the input filename without its extension. **Fix contents layout** controls the flattened in-book
-contents page. **Convert N books** converts the whole queue. **Save for later** lets you save the queue as one batch or keep each book as a separate job in History. The editor also keeps **Convert now** and **Save for later** for the current book.
+contents page. **Convert N books** opens the conversion settings for the queue. If any book has individual conversion settings changed through **Edit**, you can choose to use those individual settings or choose one common setting for all books. **Save for later** lets you save the queue as one batch or keep each book as a separate job in History. The editor saves individual changes for a queue book.
 
 The dark interface has **Convert** and **History** tabs. History shows
 queued jobs in **Saved for later** and completed books under **Today**

@@ -45,13 +45,13 @@ public final class MainActivity extends Activity {
     private AlertDialog downloadDialog;
     private TextView downloadStatus;
     private ProgressBar downloadProgress;
-    private TextView bookInfo;
+    private TextView bookInfo, queueCount, queuePosition;
     private File queue;
     private static final class Draft {
         Uri uri;
         File folder;
         String name, title, author, extension = ".epub";
-        boolean detect = true, repair = true, dash = true;
+        boolean detect = true, repair = true, dash = true, customized = false;
         Books.Info info;
         long size = -1;
         long added = System.currentTimeMillis();
@@ -59,7 +59,8 @@ public final class MainActivity extends Activity {
         org.json.JSONObject json() throws org.json.JSONException {
             return new org.json.JSONObject().put("name", name).put("title", title)
                 .put("author", author).put("extension", extension).put("detect", detect)
-                .put("repair", repair).put("dash", dash).put("added", added);
+                .put("repair", repair).put("dash", dash).put("customized", customized)
+                .put("added", added);
         }
 
         static Draft read(File folder) throws Exception {
@@ -79,6 +80,7 @@ public final class MainActivity extends Activity {
             draft.detect = data.optBoolean("detect", true);
             draft.repair = data.optBoolean("repair", true);
             draft.dash = data.optBoolean("dash", true);
+            draft.customized = data.optBoolean("customized", false);
             return draft;
         }
 
@@ -232,6 +234,14 @@ public final class MainActivity extends Activity {
         bookInfo.setPadding(0, dp(8), 0, 0);
         bookInfo.setLineSpacing(dp(5), 1);
         details.addView(bookInfo);
+        queueCount = label("", 14, NAVY, false);
+        queueCount.setCompoundDrawablesWithIntrinsicBounds(R.drawable.ic_books, 0, 0, 0);
+        queueCount.setCompoundDrawablePadding(dp(6));
+        queueCount.setPadding(0, dp(8), 0, 0);
+        details.addView(queueCount);
+        queuePosition = label("", 14, SECONDARY, false);
+        queuePosition.setPadding(0, dp(4), 0, 0);
+        details.addView(queuePosition);
         sourceCard.addView(details, new LinearLayout.LayoutParams(0, -2, 1));
 
         LinearLayout actions = new LinearLayout(this);
@@ -295,7 +305,7 @@ public final class MainActivity extends Activity {
         });
         change.setOnClickListener(v -> showLoadedBooks());
         addMore.setOnClickListener(v -> addBooks());
-        convert.setOnClickListener(v -> convertAllDrafts());
+        convert.setOnClickListener(v -> requestConvertAll());
         save.setOnClickListener(v -> showSaveLaterChoice());
         refresh();
     }
@@ -794,12 +804,15 @@ public final class MainActivity extends Activity {
             : draft.title == null || draft.title.isEmpty() ? displayTitle(draft.name) : draft.title);
         file.setContentDescription(draft == null ? null : draft.name);
         bookInfo.setText(summary(draft));
+        int count = session.drafts.size();
+        queueCount.setText(count == 0 ? "No books added" : count == 1 ? "1 book added" : count + " books added");
+        queuePosition.setText(draft == null ? "" : "Book " + (session.currentIndex + 1) + " of " + count);
+        queuePosition.setVisibility(draft == null ? View.GONE : View.VISIBLE);
         status.setText(session.message == null ? "" : session.message);
         addMore.setEnabled(!session.busy);
         choose.setEnabled(!session.busy && draft != null);
         change.setEnabled(!session.busy && draft != null);
         add.setEnabled(!session.busy);
-        int count = session.drafts.size();
         convert.setText(count == 0 ? "Convert books" : "Convert " + count + (count == 1 ? " book" : " books"));
         convert.setEnabled(!session.busy && count > 0);
         save.setEnabled(!session.busy && count > 0);
@@ -927,7 +940,96 @@ public final class MainActivity extends Activity {
         }
     }
 
-    private void convertAllDrafts() {
+    private void requestConvertAll() {
+        if (session.busy || session.drafts.isEmpty()) return;
+        int customized = 0;
+        for (Draft draft : session.drafts) if (draft.customized) customized++;
+        if (customized == 0) {
+            showCommonConversionSettings();
+            return;
+        }
+        int count = session.drafts.size();
+        String title = "Convert " + count + (count == 1 ? " book" : " books");
+        String message = customized + " of " + count
+            + (count == 1 ? " book has" : " books have") + " individual settings.";
+        new AlertDialog.Builder(this).setTitle(title)
+            .setMessage(message)
+            .setItems(new String[]{"Use individual settings", "Choose common settings"}, (dialog, which) -> {
+                if (which == 0) startConvertAllDrafts();
+                else showCommonConversionSettings();
+            })
+            .setNegativeButton("Cancel", null).show();
+    }
+
+    private void showCommonConversionSettings() {
+        Draft base = currentDraft();
+        if (base == null && !session.drafts.isEmpty()) base = session.drafts.get(0);
+        if (base == null) return;
+        final Draft source = base;
+        Dialog sheet = new Dialog(this);
+        LinearLayout content = new LinearLayout(this);
+        content.setOrientation(LinearLayout.VERTICAL);
+        content.setPadding(dp(18), dp(10), dp(18), dp(18));
+        content.setBackground(shape(CARD, 22, OUTLINE));
+        View handle = new View(this);
+        handle.setBackground(shape(SECONDARY, 2, 0));
+        LinearLayout.LayoutParams grip = new LinearLayout.LayoutParams(dp(36), dp(4));
+        grip.gravity = android.view.Gravity.CENTER_HORIZONTAL;
+        content.addView(handle, grip);
+        content.addView(section("CONVERSION SETTINGS"));
+        content.addView(label("Apply to all " + session.drafts.size() + " books", 22, INK, true));
+        content.addView(section("Output format"));
+        Spinner output = new Spinner(this);
+        ArrayAdapter<String> choices = new ArrayAdapter<>(this, android.R.layout.simple_spinner_dropdown_item, FORMAT_LABELS);
+        output.setAdapter(choices);
+        output.setSelection(Math.max(0, java.util.Arrays.asList(FORMATS).indexOf(source.extension)));
+        content.addView(output, new LinearLayout.LayoutParams(-1, dp(48)));
+        CheckBox detect = option(content, "Detect chapters when no contents are listed", source.detect);
+        CheckBox repair = option(content, "Fix contents layout", source.repair);
+        CheckBox dash = option(content, "Add a dash before chapter names", source.dash);
+        TextView example = label("Example: Chapter 1 → — Chapter 1", 13, SECONDARY, false);
+        example.setPadding(dp(12), 0, 0, dp(10));
+        content.addView(example);
+        LinearLayout buttons = horizontal();
+        Button confirm = button("Convert " + session.drafts.size()
+            + (session.drafts.size() == 1 ? " book" : " books"), true);
+        confirm.setOnClickListener(v -> {
+            String selectedFormat = FORMATS[output.getSelectedItemPosition()];
+            boolean selectedDetect = detect.isChecked();
+            boolean selectedRepair = repair.isChecked();
+            boolean selectedDash = dash.isChecked();
+            for (Draft draft : session.drafts) {
+                draft.extension = selectedFormat;
+                draft.detect = selectedDetect;
+                draft.repair = selectedRepair;
+                draft.dash = selectedDash;
+                draft.customized = false;
+            }
+            sheet.dismiss();
+            startConvertAllDrafts();
+        });
+        Button cancel = button("Cancel", false);
+        cancel.setFocusableInTouchMode(true);
+        cancel.setOnClickListener(v -> sheet.dismiss());
+        buttons.addView(confirm, new LinearLayout.LayoutParams(0, dp(48), 2));
+        LinearLayout.LayoutParams cancelSpace = new LinearLayout.LayoutParams(0, dp(48), 1);
+        cancelSpace.leftMargin = dp(8);
+        buttons.addView(cancel, cancelSpace);
+        content.addView(buttons);
+        ScrollView scroll = new ScrollView(this);
+        scroll.addView(content);
+        sheet.setContentView(scroll);
+        cancel.requestFocus();
+        sheet.show();
+        android.view.Window window = sheet.getWindow();
+        window.setSoftInputMode(android.view.WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_HIDDEN
+            | android.view.WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
+        window.setBackgroundDrawableResource(android.R.color.transparent);
+        window.setGravity(android.view.Gravity.BOTTOM);
+        window.setLayout(-1, -2);
+    }
+
+    private void startConvertAllDrafts() {
         if (session.busy || session.drafts.isEmpty()) return;
         final java.util.ArrayList<Draft> books = new java.util.ArrayList<>(session.drafts);
         long forecast = 0;
@@ -1234,7 +1336,7 @@ public final class MainActivity extends Activity {
     private String summary(Draft draft) {
         String missing = "—";
         if (draft == null) {
-            return "Author: —\nSize: —\nFormat: —\nContents entries: —\nLanguage: —";
+            return "Author: —\nSize: —\nFormat: —\nContents entries: —";
         }
         String input = draft.name.substring(draft.name.lastIndexOf('.') + 1).toUpperCase(Locale.ROOT);
         Books.Info info = draft.info;
@@ -1242,10 +1344,8 @@ public final class MainActivity extends Activity {
         String size = draft.size < 0 ? missing
             : android.text.format.Formatter.formatFileSize(this, draft.size);
         String chapters = info == null ? missing : info.chapters > 0 ? Integer.toString(info.chapters) : "None listed";
-        String language = info == null || info.language.isEmpty() || "und".equals(info.language) ? missing : info.language;
         return "Author: " + author + "\nSize: " + size + "\nFormat: " + input
-            + "\nContents entries: " + chapters + "\nLanguage: " + language
-            + "\nBook " + (session.currentIndex + 1) + " of " + session.drafts.size();
+            + "\nContents entries: " + chapters;
     }
 
     private TextView section(String name) {
@@ -1281,6 +1381,9 @@ public final class MainActivity extends Activity {
         TextView example = label("Example: Chapter 1 → — Chapter 1", 13, SECONDARY, false);
         example.setPadding(dp(12), 0, 0, dp(10));
         content.addView(example);
+        final boolean inQueue = session.drafts.contains(draft);
+        final String originalExtension = draft.extension;
+        final boolean originalDetect = draft.detect, originalRepair = draft.repair, originalDash = draft.dash;
         Runnable apply = () -> {
             draft.title = title.getText().toString().trim();
             draft.author = author.getText().toString().trim();
@@ -1288,25 +1391,46 @@ public final class MainActivity extends Activity {
             draft.detect = detect.isChecked();
             draft.repair = repair.isChecked();
             draft.dash = dash.isChecked();
+            if (!draft.extension.equals(originalExtension) || draft.detect != originalDetect
+                    || draft.repair != originalRepair || draft.dash != originalDash)
+                draft.customized = true;
         };
-        Button now = button("Convert now", true);
-        now.setOnClickListener(v -> {
-            apply.run();
-            sheet.dismiss();
-            closeHistory();
-            convertDraft(draft);
-        });
-        content.addView(now, new LinearLayout.LayoutParams(-1, dp(48)));
-        Button later = button("Save for later", false);
-        later.setOnClickListener(v -> {
-            apply.run();
-            sheet.dismiss();
-            closeHistory();
-            run("Saving for later…", () -> saveDraft(draft));
-        });
-        LinearLayout.LayoutParams laterSpace = new LinearLayout.LayoutParams(-1, dp(48));
-        laterSpace.topMargin = dp(2);
-        content.addView(later, laterSpace);
+        if (inQueue) {
+            Button saveChanges = button("Save", true);
+            saveChanges.setOnClickListener(v -> {
+                apply.run();
+                sheet.dismiss();
+                if (draft.folder != null) {
+                    run("Saving changes…", () -> {
+                        writeTextFile(new File(draft.folder, "job.json"), draft.json().toString());
+                        return "Changes saved.";
+                    });
+                } else {
+                    session.message = "Book updated.";
+                    refresh();
+                }
+            });
+            content.addView(saveChanges, new LinearLayout.LayoutParams(-1, dp(48)));
+        } else {
+            Button now = button("Convert now", true);
+            now.setOnClickListener(v -> {
+                apply.run();
+                sheet.dismiss();
+                closeHistory();
+                convertDraft(draft);
+            });
+            content.addView(now, new LinearLayout.LayoutParams(-1, dp(48)));
+            Button later = button("Save for later", false);
+            later.setOnClickListener(v -> {
+                apply.run();
+                sheet.dismiss();
+                closeHistory();
+                run("Saving for later…", () -> saveDraft(draft));
+            });
+            LinearLayout.LayoutParams laterSpace = new LinearLayout.LayoutParams(-1, dp(48));
+            laterSpace.topMargin = dp(2);
+            content.addView(later, laterSpace);
+        }
         Button cancel = button("Cancel", false);
         cancel.setFocusableInTouchMode(true);
         cancel.setOnClickListener(v -> sheet.dismiss());
